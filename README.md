@@ -70,6 +70,66 @@ stackbox settle demo                         # VM 재시작 뒤 배포 없이 �
 **데몬 실행 중에는 포탈/API로 작업하고, 직접 CLI를 사용하려면 데몬을 먼저 종료**합니다.
 `catalog`, `plan`, `openapi`는 잠금 없이 실행됩니다.
 
+### Docker Compose로 실행
+
+coordinator(`stackbox serve`)와 웹포탈(`web/server` + 정적 번들)을 한 컨테이너로 실행할 수 있습니다
+([`Dockerfile`](Dockerfile), [`compose.yaml`](compose.yaml)). 컨테이너 안에는 제어 평면만 들어 있으므로
+**원격 SSH 호스트 또는 에이전트(dial-in) 호스트를 관리하는 용도**이며, 컨테이너 자체를 로컬 VM 호스트(`msb`)로
+쓰지는 않습니다. 공개 GHCR 이미지는 현재 `linux/amd64` 단일 아키텍처로 게시됩니다.
+
+#### 1) 공개 GHCR 이미지로 바로 실행
+
+저장소를 받지 않고 아래 `compose.yaml`만으로 띄울 수 있습니다.
+
+```yaml
+services:
+  stackbox:
+    image: ghcr.io/preinpost/stackbox:latest # 버전 고정 시 :v0.1.22 등 태그 지정
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "127.0.0.1:10020:10020"
+      # - "10011:10011" # Private 호스트 간 릴레이(TLS)를 쓸 때 개방
+    volumes:
+      - stackbox-data:/data
+    environment:
+      STACKBOX_API_TOKEN: ${STACKBOX_API_TOKEN:-}
+      PORTAL_ALLOWED_HOSTS: ${PORTAL_ALLOWED_HOSTS:-}
+
+volumes:
+  stackbox-data:
+```
+
+```bash
+export STACKBOX_API_TOKEN="$(openssl rand -hex 32)"
+docker compose up -d
+# http://127.0.0.1:10020 접속
+```
+
+#### 2) 이 저장소에서 직접 빌드해 실행
+
+```bash
+# 로컬 소스 빌드 (기본 127.0.0.1:10020)
+docker compose up -d --build
+
+# 저장소의 compose.yaml로 GHCR 이미지만 받아 실행할 때
+STACKBOX_IMAGE=ghcr.io/preinpost/stackbox:latest docker compose up -d --no-build
+```
+
+#### 3) 주요 환경변수와 포트
+
+| 항목 | 기본값 | 설명 |
+|---|---|---|
+| `STACKBOX_API_TOKEN` | 비어 있음(인증 없음) | API Bearer 토큰. 웹포탈 프록시가 자동으로 헤더에 붙여 전달하며, 외부에 노출할 때는 반드시 설정합니다. |
+| `PORTAL_ALLOWED_HOSTS` | 비어 있음(loopback만 허용) | 외부 호스트명·리버스 프록시·터널로 접속할 때 허용할 `Host` 헤더 목록(쉼표 구분, 예: `stackbox.example.com`). |
+| `STACKBOX_BIND` / `STACKBOX_PORT` | `127.0.0.1` / `10020` | `compose.yaml`에서 호스트에 열 주소와 포트. 외부에서 직접 접속하려면 `STACKBOX_BIND=0.0.0.0`과 `STACKBOX_API_TOKEN`·`PORTAL_ALLOWED_HOSTS`를 함께 설정합니다. |
+| `STACKBOX_IMAGE` | `stackbox:local` | `compose.yaml`에서 사용할 컨테이너 이미지 오버라이드. |
+| `STACKBOX_RELAY_URL` / `STACKBOX_RELAY_TLS` / `STACKBOX_RELAY_BIND` | 미설정 | 여러 호스트에 걸친 stackbox용 릴레이 초기값(`state.json`에 저장된 설정이 없을 때만 적용, 이후에는 포탈 **Hosts → 호스트 간 릴레이**에서 변경). Private TLS(`STACKBOX_RELAY_TLS=private`)를 쓰면 `10011:10011` 포트를 열고 `STACKBOX_RELAY_URL=https://<호스트-IP>:10011`, `STACKBOX_RELAY_BIND=0.0.0.0:10011`을 지정합니다. Cloudflare Quick Tunnel은 별도 포트 개방 없이 포탈에서 켤 수 있습니다. |
+| `STACKBOX_AGENT_URL` / `STACKBOX_LIBKRUNFW_URL` | GitHub Releases | 빈 값으로 두면 실행기·게스트 커널 자동 다운로드를 끕니다. |
+
+- **데이터 영속화 (`/data`)**: `STACKBOX_STATE_DIR=/data` 볼륨에 `state.json`, 암호화 키(`credentials.key`), 사설 릴레이 CA(`relay-tls/`), 캐시된 에이전트·커널이 저장됩니다.
+- **업그레이드**: 이미지 태그를 올리고 `docker compose pull && docker compose up -d`로 재기동합니다. 릴리스마다 `STACKBOX_BUILD_ID`가 바뀌므로, SSH 호스트 에이전트는 기동 시 자동 갱신되거나 포탈의 **환경 준비**로 다시 설치됩니다.
+
 ## Golden image
 
 모든 stackbox VM은 호스트의 golden image에서 시작합니다. golden image는 msb 디스크 스냅샷
@@ -368,7 +428,7 @@ API 주소와 token은 `web/.env`의 `STACKBOX_API_URL`, `STACKBOX_API_TOKEN`으
 개발·운영 서버가 API를 프록시하고 token과 관리자 인증정보를 브라우저에서 제외합니다.
 자세한 실행 방법과 서버 구성은 [web/README.md](web/README.md)를 참고하세요.
 원격 실행에는 호스트 플랫폼(`linux-x86_64`·`linux-aarch64`·`macos-aarch64`·`windows-x86_64`)의 실행기가 필요합니다.
-릴리스 태그로 빌드한 coordinator는 릴리스가 R2에 올린 같은 build id의 실행기를 쓰므로 따로 빌드할 필요가 없습니다.
+릴리스 태그로 빌드한 coordinator는 GitHub Releases에 올린 같은 build id의 실행기를 쓰므로 따로 빌드할 필요가 없습니다.
 그 밖의 빌드는 실행기를 직접 빌드하세요.
 
 ```bash
@@ -381,7 +441,7 @@ Hosts에서 환경 준비를 완료하면 실행기도 함께 설치합니다. �
 바뀌었거나 준비가 필요하면 **환경 준비**를 다시 실행하세요.
 실행기에는 빌드 리비전이 박혀 있어서 coordinator와 같은 소스로 빌드한 실행기만 설치합니다.
 `task dev`는 coordinator를 빌드한 뒤 그 build id가 릴리스되지 않았으면 `task agent-build`로 실행기 아티팩트도 만들고
-(소스가 그대로면 건너뜀, 릴리스된 build id면 R2의 실행기를 받으므로 빌드하지 않음),
+(소스가 그대로면 건너뜀, 릴리스된 build id면 GitHub Releases의 실행기를 받으므로 빌드하지 않음),
 `stackbox serve`는 시작할 때 다른 빌드의 실행기가 설치된 SSH 호스트에 현재 실행기를 자동으로 다시 설치합니다.
 `task dev` 없이 coordinator만 다시 빌드했다면 `task agent-build` 후 재시작하세요. 버전이 다르면 Hosts
 체크리스트의 **Stackbox 실행기 버전**에 표시되고, **환경 준비**를 다시 실행하면 이 빌드의 실행기로 바뀝니다.
