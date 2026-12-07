@@ -24,6 +24,9 @@ exec 2>/dev/null
 META_URL=${STACKBOX_GPU_METADATA_URL:-http://169.254.169.254/openstack/latest/meta_data.json}
 # A file overrides the metadata service, for tests and for images without curl/wget.
 META_FILE=${STACKBOX_GPU_METADATA_FILE:-}
+# A compute VM has no instance metadata service: stackbox installs a static document here,
+# used when no override file is set. The service and its cache are the fallback otherwise.
+DEFAULT_META_FILE=${STACKBOX_GPU_DEFAULT_METADATA_FILE:-/etc/stackbox-gpu/meta.json}
 CACHE_DIR=${STACKBOX_GPU_CACHE_DIR:-/run/stackbox-gpu}
 CACHE_TTL=${STACKBOX_GPU_CACHE_TTL:-2}
 DRIVER=550.54.14
@@ -36,6 +39,10 @@ PRODUCT=stackbox-virtual-gpu
 fetch_doc() {
     if [ -n "$META_FILE" ] && [ -r "$META_FILE" ]; then
         cat "$META_FILE"
+        return 0
+    fi
+    if [ -z "$META_FILE" ] && [ -r "$DEFAULT_META_FILE" ]; then
+        cat "$DEFAULT_META_FILE"
         return 0
     fi
     now=$(date +%s)
@@ -326,6 +333,11 @@ xml_gpu() {
                 </clocks>
                 <pci>
                         <pci_bus>$g_pci_bus</pci_bus>
+                        <pci_device>0x00</pci_device>
+                        <pci_domain>0x0000</pci_domain>
+                        <pci_device_id>0x20B010DE</pci_device_id>
+                        <pci_bus_id>$g_bus8</pci_bus_id>
+                        <pci_sub_system_id>0x134F10DE</pci_sub_system_id>
                         <pci_gpu_link_info>
                                 <pcie_gen>
                                         <current_link_gen>4</current_link_gen>

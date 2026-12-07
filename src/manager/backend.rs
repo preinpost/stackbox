@@ -192,6 +192,9 @@ pub trait Backend: Send + Sync + 'static {
         _id: String,
         _rebind: Option<(Exposure, Exposure)>,
         _components: Vec<String>,
+        // The stackbox's GPU and compute hostnames, which a local settle writes again.
+        _gpu: Option<crate::model::GpuConfig>,
+        _compute_hosts: Vec<String>,
         _sink: EventSink,
     ) -> BoxFuture<'_, Result<()>> {
         unsupported()
@@ -633,11 +636,13 @@ PY"#).await;
         id: String,
         rebind: Option<(Exposure, Exposure)>,
         components: Vec<String>,
+        gpu: Option<crate::model::GpuConfig>,
+        compute_hosts: Vec<String>,
         sink: EventSink,
     ) -> BoxFuture<'_, Result<()>> {
         Box::pin(async move {
             let rebind = rebind.as_ref().map(|(from, to)| (from, to));
-            kolla::settle(&id, rebind, &components, sink).await
+            kolla::settle(&id, rebind, &components, gpu.as_ref(), &compute_hosts, sink).await
         })
     }
     fn attach_pci(

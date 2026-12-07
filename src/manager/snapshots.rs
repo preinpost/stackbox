@@ -883,6 +883,8 @@ impl StackboxManager {
                     stackbox.id.clone(),
                     None,
                     snapshot.plan.components.clone(),
+                    snapshot.plan.gpu.clone(),
+                    snapshot.plan.compute_hosts(),
                     self.event_sink(job, None),
                 )
                 .await
@@ -967,6 +969,8 @@ impl StackboxManager {
                     stackbox.id.clone(),
                     Some((source_exposure, exposure)),
                     plan.components.clone(),
+                    plan.gpu.clone(),
+                    plan.compute_hosts(),
                     self.event_sink(job, None),
                 )
                 .await?;

@@ -626,7 +626,9 @@ impl Backend for AgentBackend {
         &self,
         id: String,
         rebind: Option<(Exposure, Exposure)>,
-        // The agent checks the components recorded with its own reservation.
+        // The agent checks the components, GPU and computes recorded with its own reservation.
+        _: Vec<String>,
+        _: Option<crate::model::GpuConfig>,
         _: Vec<String>,
         sink: EventSink,
     ) -> BoxFuture<'_, Result<()>> {

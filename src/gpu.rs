@@ -427,6 +427,80 @@ pub fn sh_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+/// Where [`compute_host_install_script`] writes the static metadata document the installed
+/// `nvidia-smi` reads when no instance metadata service answers.
+pub const COMPUTE_HOST_METADATA: &str = "/etc/stackbox-gpu/meta.json";
+
+/// The metadata document of a compute VM's `nvidia-smi`, in the shape of Nova's `meta_data.json`
+/// that the guest script reads: a top-level `uuid` and the `stackbox_gpu_*` keys under `meta`.
+/// A compute VM has no instance metadata, so the UUID is derived from the host name, and
+/// every card gets its own deterministic `GPU-<UUIDv5>` and the default load.
+pub fn compute_host_metadata(host: &str, gpu: &crate::model::GpuConfig) -> String {
+    let seed = uuid::Uuid::new_v5(
+        &uuid::Uuid::NAMESPACE_URL,
+        format!("stackbox-compute:{host}").as_bytes(),
+    )
+    .to_string();
+    let count = gpu.device_count().clamp(1, MAX_GPU_COUNT);
+    let load = GpuLoad::default();
+    let mut meta = serde_json::Map::new();
+    meta.insert(COUNT_KEY.to_owned(), count.to_string().into());
+    for index in 0..count {
+        meta.insert(
+            format!("{LOAD_KEY_PREFIX}{index}"),
+            load.metadata_value(&seed, index, count).into(),
+        );
+    }
+    serde_json::json!({ "uuid": seed, "meta": meta }).to_string()
+}
+
+/// A POSIX shell script that installs the fake `nvidia-smi` and its static metadata on a
+/// compute VM, as root. A machine with a real NVIDIA device keeps its own tool, with the
+/// same checks as the instance installer. Both files are replaced atomically, so a reader
+/// never sees a half-written one, and a second run changes nothing.
+pub fn compute_host_install_script(host: &str, gpu: &crate::model::GpuConfig) -> String {
+    let metadata = compute_host_metadata(host, gpu);
+    format!(
+        r#"if [ -e /dev/nvidia0 ] || [ -e /proc/driver/nvidia/version ]; then
+  echo "stackbox-gpu: a real GPU is present; not installing the virtual GPU"
+  exit 0
+fi
+if command -v lspci >/dev/null 2>&1; then
+  pci=$(lspci -n 2>/dev/null || true)
+  case "$pci" in
+    *10de:*)
+      echo "stackbox-gpu: a real GPU is present; not installing the virtual GPU"
+      exit 0
+      ;;
+  esac
+fi
+set -eu
+tmp=''
+cleanup() {{ [ -n "$tmp" ] && rm -f "$tmp" || true; }}
+trap cleanup EXIT
+mkdir -p /etc/stackbox-gpu
+chmod 0755 /etc/stackbox-gpu
+tmp=$(mktemp /etc/stackbox-gpu/meta.XXXXXX)
+cat >"$tmp" <<'STACKBOX_GPU_META_EOF'
+{metadata}
+STACKBOX_GPU_META_EOF
+chmod 0644 "$tmp"
+mv "$tmp" {COMPUTE_HOST_METADATA}
+tmp=''
+tmp=$(mktemp /usr/bin/nvidia-smi.XXXXXX)
+cat >"$tmp" <<'STACKBOX_GPU_SCRIPT_EOF'
+{script}
+STACKBOX_GPU_SCRIPT_EOF
+chmod 0755 "$tmp"
+mv "$tmp" {GUEST_BINARY}
+tmp=''
+{GUEST_BINARY} -L >/dev/null
+echo "stackbox-gpu: installed {GUEST_BINARY} and {COMPUTE_HOST_METADATA}"
+"#,
+        script = GUEST_SCRIPT.trim_end_matches('\n'),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -659,6 +733,155 @@ mod tests {
                 .unwrap();
             assert!(status.success(), "{name} is not valid shell");
         }
+    }
+
+    fn two_device_gpu() -> crate::model::GpuConfig {
+        crate::model::GpuConfig {
+            devices: Some(2),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_compute_host_gets_a_deterministic_document_and_a_valid_installer() {
+        let gpu = two_device_gpu();
+        let doc: serde_json::Value =
+            serde_json::from_str(&compute_host_metadata("stackbox-compute-1", &gpu)).unwrap();
+        let seed = uuid::Uuid::new_v5(
+            &uuid::Uuid::NAMESPACE_URL,
+            b"stackbox-compute:stackbox-compute-1",
+        )
+        .to_string();
+        assert_eq!(doc["uuid"], seed);
+        assert_eq!(doc["meta"][COUNT_KEY], "2");
+        let value = |i: u32| {
+            doc["meta"][format!("{LOAD_KEY_PREFIX}{i}")]
+                .as_str()
+                .unwrap()
+        };
+        assert!(value(0).contains("p:sim-8g"));
+        assert!(value(0).ends_with(&format!("id:{}", gpu_uuid(&seed, 0))));
+        assert!(value(1).ends_with(&format!("id:{}", gpu_uuid(&seed, 1))));
+        assert_ne!(value(0), value(1));
+        assert_eq!(
+            compute_host_metadata("stackbox-compute-1", &gpu),
+            compute_host_metadata("stackbox-compute-1", &gpu)
+        );
+        assert_ne!(
+            compute_host_metadata("stackbox-compute-2", &gpu),
+            compute_host_metadata("stackbox-compute-1", &gpu)
+        );
+
+        let script = compute_host_install_script("stackbox-compute-1", &gpu);
+        for reader in ["grep -q", "grep -m", "| head", "exit }", "exit}", "exit;"] {
+            assert!(!script.contains(reader), "{reader}");
+        }
+        assert!(script.contains("/dev/nvidia0") && script.contains("*10de:*"));
+        assert!(script.contains("mv \"$tmp\" /usr/bin/nvidia-smi"));
+        assert!(script.contains("mv \"$tmp\" /etc/stackbox-gpu/meta.json"));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("install.sh");
+        std::fs::write(&path, &script).unwrap();
+        for shell in ["sh", "bash"] {
+            let status = std::process::Command::new(shell)
+                .arg("-n")
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(status.success(), "{shell} -n");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_guest_script_reports_pci_ids_and_reads_the_static_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("nvidia-smi");
+        std::fs::write(&script, GUEST_SCRIPT).unwrap();
+        let metadata = dir.path().join("meta.json");
+        let override_file = dir.path().join("override.json");
+        std::fs::write(
+            &metadata,
+            compute_host_metadata("stackbox-compute-1", &two_device_gpu()),
+        )
+        .unwrap();
+        std::fs::write(
+            &override_file,
+            r#"{"uuid":"11111111-2222-3333-4444-555555555555","meta":{"stackbox_gpu_count":"1"}}"#,
+        )
+        .unwrap();
+        let run = |args: &[&str], explicit: Option<&std::path::Path>| {
+            let mut command = std::process::Command::new("sh");
+            command
+                .arg(&script)
+                .args(args)
+                .env("STACKBOX_GPU_DEFAULT_METADATA_FILE", &metadata)
+                .env("STACKBOX_GPU_CACHE_DIR", dir.path().join("cache"))
+                // Nothing may be fetched: the unreachable URL fails fast if it is tried.
+                .env("STACKBOX_GPU_METADATA_URL", "http://127.0.0.1:9/none")
+                .env_remove("STACKBOX_GPU_METADATA_FILE");
+            if let Some(file) = explicit {
+                command.env("STACKBOX_GPU_METADATA_FILE", file);
+            }
+            let output = command.output().unwrap();
+            assert!(output.stderr.is_empty());
+            String::from_utf8(output.stdout).unwrap()
+        };
+        // The default document serves both cards, each with its own UUID and PCI identity.
+        let xml = run(&["-q", "-x"], None);
+        assert!(xml.contains("<!DOCTYPE nvidia_smi_log SYSTEM \"nvsmi_device_v11.dtd\">"));
+        for expected in [
+            "<pci_bus_id>00000000:84:00.0</pci_bus_id>",
+            "<pci_bus_id>00000000:85:00.0</pci_bus_id>",
+            "<pci_device_id>0x20B010DE</pci_device_id>",
+            "<pci_sub_system_id>0x134F10DE</pci_sub_system_id>",
+            "<pci_domain>0x0000</pci_domain>",
+            "<pci_gpu_link_info>",
+        ] {
+            assert!(xml.contains(expected), "{expected}\n{xml}");
+        }
+        let parsed = std::process::Command::new("python3")
+            .arg("-I")
+            .arg("-c")
+            .arg(
+                "import sys, xml.etree.ElementTree as E\n\
+                 r = E.fromstring(sys.stdin.read().split('>', 2)[2])\n\
+                 g = r.findall('gpu')\n\
+                 print(len(g), len({x.findtext('uuid') for x in g}))\n\
+                 print(*[x.find('pci').findtext('pci_bus_id') for x in g])\n\
+                 print(*[x.find('pci/pci_gpu_link_info/pcie_gen') is not None for x in g])",
+            )
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut child| {
+                use std::io::Write;
+                child.stdin.take().unwrap().write_all(xml.as_bytes())?;
+                child.wait_with_output()
+            })
+            .unwrap();
+        assert!(parsed.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&parsed.stdout),
+            "2 2\n00000000:84:00.0 00000000:85:00.0\nTrue True\n"
+        );
+        assert_eq!(run(&["-L"], None).lines().count(), 2);
+        // An explicit file wins over the default one.
+        assert_eq!(run(&["-L"], Some(&override_file)).lines().count(), 1);
+        // A missing default and no service: the built-in single card.
+        let none = std::process::Command::new("sh")
+            .arg(&script)
+            .arg("-L")
+            .env(
+                "STACKBOX_GPU_DEFAULT_METADATA_FILE",
+                dir.path().join("absent"),
+            )
+            .env("STACKBOX_GPU_CACHE_DIR", dir.path().join("cache2"))
+            .env("STACKBOX_GPU_METADATA_URL", "http://127.0.0.1:9/none")
+            .env_remove("STACKBOX_GPU_METADATA_FILE")
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&none.stdout).lines().count(), 1);
     }
 
     #[test]

@@ -512,6 +512,16 @@ pub async fn deploy_compute(
             )
             .await?;
         }
+        let setup = gpu_compute_setup_script(plan.gpu.as_ref(), std::slice::from_ref(&host));
+        if !setup.is_empty() {
+            stream(
+                &control,
+                &setup,
+                &format!("{LOG_DIR}/add-compute-{index}-gpu.log"),
+                &sink,
+            )
+            .await?;
+        }
         // A compute-1 that joins with passed-through devices gets them once its nova roles are up.
         if index == 1 && !plan.pci_devices.is_empty() {
             let mtty = plan
@@ -2422,13 +2432,17 @@ fn nova_mtty_backport(gpu: Option<&crate::model::GpuConfig>, release: &str) -> b
 fn ssh_target(compute: &Compute) -> Result<&str> {
     let hostname = compute.hostname.as_str();
     anyhow::ensure!(
-        hostname.starts_with("stackbox-")
-            && hostname
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+        valid_compute_hostname(hostname),
         "unexpected compute hostname '{hostname}'"
     );
     Ok(hostname)
+}
+
+fn valid_compute_hostname(hostname: &str) -> bool {
+    hostname.starts_with("stackbox-")
+        && hostname
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 /// The Kolla image source (tag suffix and registry) of each compute, by hostname, from the
@@ -2570,6 +2584,8 @@ pub async fn settle(
     stackbox_id: &str,
     rebind: Option<(&Exposure, &Exposure)>,
     components: &[String],
+    gpu: Option<&crate::model::GpuConfig>,
+    compute_hosts: &[String],
     sink: EventSink,
 ) -> Result<()> {
     let name = stackbox::all_in_one_name(stackbox_id).await?;
@@ -2578,7 +2594,7 @@ pub async fn settle(
         stackbox::wait_until_booted(&sandbox).await?;
         stream(
             &sandbox,
-            &settle_script(rebind, components),
+            &settle_script(rebind, components, gpu, compute_hosts),
             &format!("{LOG_DIR}/settle.log"),
             &sink,
         )
@@ -2604,7 +2620,12 @@ fn rebind_map(from: &Exposure, to: &Exposure) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn settle_script(rebind: Option<(&Exposure, &Exposure)>, components: &[String]) -> String {
+fn settle_script(
+    rebind: Option<(&Exposure, &Exposure)>,
+    components: &[String],
+    gpu: Option<&crate::model::GpuConfig>,
+    compute_hosts: &[String],
+) -> String {
     let has = |id: &str| components.iter().any(|c| c == id);
     let mut script = format!(
         r#"set -euo pipefail
@@ -2689,10 +2710,14 @@ for _ in $(seq 60); do
 done
 [ -n "$compute_state" ] && ! echo "$compute_state" | grep -vx up >/dev/null || {{ echo "nova-compute is not up everywhere: ${{compute_state:-missing}}" >&2; exit 1; }}
 echo "nova OK"
-fi
 "#,
             no_computes = no_compute_hosts(INVENTORY),
         ));
+        // Every compute is up again: write the GPU state Nova does not keep itself (see
+        // `gpu_advertise_script` and `gpu_pci_seed_script`).
+        script.push_str(&gpu_advertise_script(gpu, compute_hosts));
+        script.push_str(&gpu_compute_setup_script(gpu, compute_hosts));
+        script.push_str("fi\n");
     }
     script.push_str("echo \"services answer\"\n");
     script
@@ -2895,6 +2920,7 @@ echo "horizon OK: ${home#200 }"
             if !advertise.is_empty() {
                 script.push_str(&advertise);
             }
+            script.push_str(&gpu_compute_setup_script(Some(gpu), &hosts));
             script.push_str(&gpu_verify_script(gpu, computes, release));
         }
     }
@@ -3260,6 +3286,236 @@ PY
         count = gpu.count,
         devices = cards.len(),
     )
+}
+
+/// The Python program [`gpu_pci_seed_script`] runs on the control VM. Arguments: the device
+/// count per compute, then the compute host names. The database password is read from Kolla's
+/// passwords file and reaches the MariaDB client only as `MYSQL_PWD` in the environment of
+/// `docker exec`, so no argument line, log or message carries it.
+const GPU_PCI_SEED_PROGRAM: &str = r#"import os
+import re
+import subprocess
+import sys
+import time
+import uuid
+
+devices = int(sys.argv[1])
+hosts = sys.argv[2:]
+VENDOR, PRODUCT, FIRST_BUS = "10de", "20b0", 0x84
+for host in hosts:
+    if not re.fullmatch(r"[a-zA-Z0-9._-]+", host):
+        sys.exit("unexpected compute host name")
+
+def read_database_password(path):
+    text = open(path).read()
+    try:
+        import yaml
+    except ImportError:
+        yaml = None
+    if yaml is not None:
+        doc = yaml.safe_load(text)
+        if isinstance(doc, dict) and doc.get("database_password") is not None:
+            value = str(doc["database_password"])
+            if value:
+                return value
+    match = re.search(r"^database_password:[ \t]*(.*)$", text, re.M)
+    if not match:
+        return None
+    raw = match.group(1).strip()
+    if not raw:
+        return None
+    if raw[0] in ("'", '"'):
+        quote = raw[0]
+        i, out = 1, []
+        while i < len(raw):
+            ch = raw[i]
+            if quote == "'" and ch == "'":
+                if i + 1 < len(raw) and raw[i + 1] == "'":
+                    out.append("'")
+                    i += 2
+                    continue
+                return "".join(out) or None
+            if quote == '"' and ch == "\\" and i + 1 < len(raw):
+                out.append(raw[i + 1])
+                i += 2
+                continue
+            if quote == '"' and ch == '"':
+                return "".join(out) or None
+            out.append(ch)
+            i += 1
+        return None
+    return re.split(r"[ \t]+#", raw, maxsplit=1)[0].strip() or None
+
+
+password = read_database_password("/etc/kolla/passwords.yml")
+if not password:
+    sys.exit("database_password is not set in /etc/kolla/passwords.yml")
+# `docker exec -e MYSQL_PWD` (no value) takes it from this environment: it stays off every argv.
+env = dict(os.environ, MYSQL_PWD=password)
+CLIENT = (
+    "if command -v mariadb >/dev/null 2>&1; then exec mariadb -uroot -D nova -N -B; "
+    "else exec mysql -uroot -D nova -N -B; fi"
+)
+
+
+def sql(statement):
+    """The client's standard output for `statement`; a failure carries the client's stderr."""
+    try:
+        done = subprocess.run(
+            ["docker", "exec", "-i", "-e", "MYSQL_PWD", "mariadb", "sh", "-c", CLIENT],
+            input=statement,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("mariadb query timed out after 60s")
+    if done.returncode != 0:
+        raise RuntimeError(done.stderr.strip() or "exit %d" % done.returncode)
+    return done.stdout
+
+
+def compute_node_id(host):
+    out = sql(
+        "SELECT id FROM compute_nodes WHERE deleted = 0 AND (hypervisor_hostname = '%s' "
+        "OR host = '%s') ORDER BY (hypervisor_hostname = '%s') DESC, id ASC LIMIT 1;\n"
+        % (host, host, host)
+    ).strip()
+    return int(out) if out else None
+
+
+# nova-compute registers its compute node when it first runs: wait for every compute.
+ids = {}
+last_error = ""
+for attempt in range(60):
+    for host in hosts:
+        if host in ids:
+            continue
+        try:
+            found = compute_node_id(host)
+        except RuntimeError as error:
+            last_error = str(error)
+            continue
+        if found is not None:
+            ids[host] = found
+    if len(ids) == len(hosts):
+        break
+    time.sleep(5)
+missing = [host for host in hosts if host not in ids]
+if missing:
+    sys.exit(
+        "no nova.compute_nodes row for: %s%s"
+        % (", ".join(missing), " (" + last_error + ")" if last_error else "")
+    )
+
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+for host in hosts:
+    cid = int(ids[host])
+    rows, addresses = [], []
+    for device in range(devices):
+        bus = FIRST_BUS + device
+        address = "0000:%02x:00.0" % bus
+        dev_id = "pci_0000_%02x_00_0" % bus
+        row_uuid = str(uuid.uuid5(uuid.NAMESPACE_URL, "stackbox-pci:%s:%s" % (host, address)))
+        if not (
+            re.fullmatch(r"0000:[0-9a-f]{2}:00\.0", address)
+            and re.fullmatch(r"pci_0000_[0-9a-f]{2}_00_0", dev_id)
+            and UUID.fullmatch(row_uuid)
+        ):
+            sys.exit("unexpected PCI device %d" % device)
+        addresses.append(address)
+        # An active row is updated in place; a row nova-compute soft-deleted on restart
+        # (deleted = id) no longer collides with the unique key, so a fresh one is inserted.
+        # An allocated device (instance_uuid set) keeps its status.
+        rows.append(
+            "INSERT INTO pci_devices (created_at, updated_at, deleted_at, deleted, uuid, "
+            "compute_node_id, address, vendor_id, product_id, dev_type, dev_id, label, status, "
+            "request_id, extra_info, instance_uuid, numa_node, parent_addr) VALUES "
+            "(UTC_TIMESTAMP(), UTC_TIMESTAMP(), NULL, 0, '%s', %d, '%s', '%s', '%s', 'type-PF', "
+            "'%s', 'label_%s_%s', 'available', NULL, '{}', NULL, 0, NULL) "
+            "ON DUPLICATE KEY UPDATE updated_at = UTC_TIMESTAMP(), vendor_id = VALUES(vendor_id), "
+            "product_id = VALUES(product_id), dev_type = VALUES(dev_type), "
+            "dev_id = VALUES(dev_id), label = VALUES(label), "
+            "status = IF(instance_uuid IS NULL, 'available', status), "
+            "extra_info = IF(extra_info IS NULL OR extra_info = '', '{}', extra_info), "
+            "numa_node = COALESCE(numa_node, 0);"
+            % (row_uuid, cid, address, VENDOR, PRODUCT, dev_id, VENDOR, PRODUCT)
+        )
+    try:
+        sql("\n".join(rows) + "\n")
+        counted = sql(
+            "SELECT COUNT(*) FROM pci_devices WHERE compute_node_id = %d AND deleted = 0 "
+            "AND address IN (%s);\n" % (cid, ", ".join("'%s'" % a for a in addresses))
+        ).strip()
+    except RuntimeError as error:
+        sys.exit("nova.pci_devices seed failed for %s: %s" % (host, error))
+    if counted != str(devices):
+        sys.exit("%s: %s of %d seeded PCI devices are active" % (host, counted or "0", devices))
+    print("%s: %d PCI device(s) seeded (compute node %d)" % (host, devices, cid), flush=True)
+"#;
+
+/// Seeds `nova.pci_devices` of a `simulated` GPU stackbox: one synthetic NVIDIA physical
+/// function (`10de:20b0`, `type-PF`) per fake GPU of each of `hosts`, at the PCI address the
+/// fake GPU's resource provider is named for, so a tool that reads Nova's PCI table finds the
+/// cards a vGPU host would list.
+///
+/// The writes are idempotent (one `INSERT ... ON DUPLICATE KEY UPDATE` per device) and are
+/// made again after a deploy, when a compute joins and after a restore. `nova-compute`
+/// soft-deletes its PCI rows when it restarts, which frees the unique key, so the next run
+/// inserts fresh active rows; a device that holds an instance keeps its status.
+///
+/// Empty for `mtty` and for a stackbox without a GPU.
+fn gpu_pci_seed_script(gpu: Option<&crate::model::GpuConfig>, hosts: &[String]) -> String {
+    let Some(gpu) = gpu.filter(|gpu| gpu.mode == crate::model::GpuMode::Simulated) else {
+        return String::new();
+    };
+    if hosts.is_empty() {
+        return String::new();
+    }
+    let devices = gpu.device_count();
+    let hosts = hosts
+        .iter()
+        .map(|host| crate::gpu::sh_quote(host))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        "step \"GPU(simulated) nova.pci_devices 가짜 NVIDIA PF 시드 (장치 {devices}개)\"\npython3 - {devices} {hosts} <<'PY'\n{GPU_PCI_SEED_PROGRAM}PY\n"
+    )
+}
+
+/// Installs the fake `nvidia-smi` and its static metadata on the compute VMs of a `simulated`
+/// GPU stackbox, from the control VM, so a tool on a compute host sees the cards its
+/// Nova PCI table lists. The compute that is the control VM itself is installed locally.
+/// A compute with a real NVIDIA device keeps its own tool (see
+/// [`crate::gpu::compute_host_install_script`]).
+///
+/// Empty for `mtty` and for a stackbox without a GPU.
+fn gpu_host_install_script(gpu: Option<&crate::model::GpuConfig>, hosts: &[String]) -> String {
+    let Some(gpu) = gpu.filter(|gpu| gpu.mode == crate::model::GpuMode::Simulated) else {
+        return String::new();
+    };
+    if hosts.is_empty() {
+        return String::new();
+    }
+    let mut script = String::from("step \"GPU(simulated) compute VM에 nvidia-smi 설치\"\n");
+    for host in hosts {
+        if !valid_compute_hostname(host) {
+            script.push_str("echo \"unexpected compute hostname\" >&2\nexit 1\n");
+            continue;
+        }
+        let install = crate::gpu::compute_host_install_script(host, gpu);
+        script.push_str(&format!(
+            "if [ \"$(hostname -s)\" = '{host}' ]; then\nbash -s <<'STACKBOX_GPU_HOST_INSTALL'\n{install}STACKBOX_GPU_HOST_INSTALL\nelse\nssh -o BatchMode=yes -o ConnectTimeout=10 {host} 'bash -s' <<'STACKBOX_GPU_HOST_INSTALL'\n{install}STACKBOX_GPU_HOST_INSTALL\nfi\n"
+        ));
+    }
+    script
+}
+
+/// The Nova-side GPU steps that follow the providers' advertisement: the PCI table seed and
+/// the compute VMs' `nvidia-smi`.
+fn gpu_compute_setup_script(gpu: Option<&crate::model::GpuConfig>, hosts: &[String]) -> String {
+    gpu_pci_seed_script(gpu, hosts) + &gpu_host_install_script(gpu, hosts)
 }
 
 /// A GPU stackbox's own verification: Placement carries the mode's resource class on the child
@@ -4377,8 +4633,8 @@ mod tests {
                     ..Default::default()
                 }),
             ),
-            settle_script(None, &components),
-            settle_script(Some((&from, &to)), &components),
+            settle_script(None, &components, None, &[]),
+            settle_script(Some((&from, &to)), &components, None, &[]),
             forget_computes_script(&components),
             forget_computes_script(&components[..2]),
             OVS_EXTEND_START_SCRIPT.to_owned(),
@@ -4437,7 +4693,7 @@ mod tests {
             post_deploy_script(&components, true, &info),
             verify_script(&components, 1, OPENSTACK_RELEASE, None),
             verify_script(&components, 2, OPENSTACK_RELEASE, None),
-            settle_script(None, &components),
+            settle_script(None, &components, None, &[]),
             forget_computes_script(&components),
         ] {
             assert_heredocs_do_not_nest(&script);
@@ -4542,8 +4798,10 @@ mod tests {
         ] {
             assert!(script.contains("step \""), "a phase script reports no step");
         }
-        assert!(!settle_script(None, &components).contains("endpoint set"));
-        assert!(!settle_script(Some((&from, &from)), &components).contains("endpoint set"));
+        assert!(!settle_script(None, &components, None, &[]).contains("endpoint set"));
+        assert!(
+            !settle_script(Some((&from, &from)), &components, None, &[]).contains("endpoint set")
+        );
     }
 
     #[test]
@@ -4601,7 +4859,7 @@ mod tests {
             .unwrap()
         ));
         assert!(!check("[control]\nlocalhost\n\n[compute]\nlocalhost\n"));
-        assert!(settle_script(None, &components).contains("no compute VM yet"));
+        assert!(settle_script(None, &components, None, &[]).contains("no compute VM yet"));
     }
 
     #[test]
@@ -4678,6 +4936,8 @@ mod tests {
         let script = settle_script(
             Some((&exposure("localhost", 15000), &exposure("localhost", 15020))),
             &["keystone".into(), "glance".into()],
+            None,
+            &[],
         );
         let python = script
             .split("python3 - <<'PY'\n")
@@ -4804,6 +5064,306 @@ mod tests {
         }
     }
 
+    fn simulated_gpu_with(devices: u32) -> crate::model::GpuConfig {
+        crate::model::GpuConfig {
+            mode: crate::model::GpuMode::Simulated,
+            count: 2,
+            devices: Some(devices),
+            ..Default::default()
+        }
+    }
+
+    fn compute_hosts(n: usize) -> Vec<String> {
+        (1..=n).map(|i| format!("stackbox-compute-{i}")).collect()
+    }
+
+    fn assert_bash_parses_without_early_close(script: &str) {
+        for reader in ["grep -q", "grep -m", "| head", "exit }", "exit}", "exit;"] {
+            assert!(!script.contains(reader), "{reader} in:\n{script}");
+        }
+        let mut child = Command::new("bash")
+            .arg("-n")
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(script.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{script}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn the_gpu_pci_seed_and_host_install_exist_only_for_simulated_and_are_wired_in() {
+        let gpu = simulated_gpu_with(2);
+        let mtty = crate::model::GpuConfig {
+            mode: crate::model::GpuMode::Mtty,
+            ..Default::default()
+        };
+        let hosts = compute_hosts(2);
+        for none_like in [None, Some(&mtty)] {
+            assert!(gpu_pci_seed_script(none_like, &hosts).is_empty());
+            assert!(gpu_host_install_script(none_like, &hosts).is_empty());
+            assert!(gpu_compute_setup_script(none_like, &hosts).is_empty());
+        }
+        assert!(gpu_pci_seed_script(Some(&gpu), &[]).is_empty());
+        let seed = gpu_pci_seed_script(Some(&gpu), &hosts);
+        let install = gpu_host_install_script(Some(&gpu), &hosts);
+        assert!(seed.contains("python3 - 2 'stackbox-compute-1' 'stackbox-compute-2' <<'PY'"));
+        assert!(
+            !seed.contains("-e MYSQL_PWD=") && !seed.contains("\"MYSQL_PWD=\""),
+            "no password on a command line: {seed}"
+        );
+        for host in &hosts {
+            assert!(install.contains(&format!(
+                "ssh -o BatchMode=yes -o ConnectTimeout=10 {host} 'bash -s'"
+            )));
+            assert!(install.contains(&format!("[ \"$(hostname -s)\" = '{host}' ]")));
+        }
+        assert!(install.contains("/usr/bin/nvidia-smi"));
+        assert!(install.contains("/etc/stackbox-gpu/meta.json"));
+        for script in [
+            &seed,
+            &install,
+            &gpu_compute_setup_script(Some(&gpu), &hosts),
+        ] {
+            assert_bash_parses_without_early_close(script);
+        }
+        // An unexpected host name never reaches a command line.
+        assert!(gpu_host_install_script(Some(&gpu), &["x; reboot".to_owned()]).contains("exit 1"));
+        assert!(!gpu_host_install_script(Some(&gpu), &["x; reboot".to_owned()]).contains("reboot"));
+
+        // Deploy: after the advertisement; settle: only once every nova-compute is up.
+        let components = ["keystone", "glance", "placement", "neutron", "nova"].map(String::from);
+        let verify = verify_script(&components, 2, OPENSTACK_RELEASE, Some(&gpu));
+        assert!(
+            verify.find("Placement 리소스 프로바이더 광고").unwrap()
+                < verify.find("nova.pci_devices").unwrap()
+        );
+        assert!(verify.contains("compute VM에 nvidia-smi 설치"));
+        assert_bash_parses_without_early_close(&verify);
+        let nova = ["keystone", "glance", "nova"].map(String::from);
+        let settle = settle_script(None, &nova, Some(&gpu), &hosts);
+        let up = settle.find("echo \"nova OK\"\n").unwrap();
+        let seeded = settle.find("nova.pci_devices").unwrap();
+        let installed = settle.find("compute VM에 nvidia-smi 설치").unwrap();
+        let end = settle.find("echo \"services answer\"").unwrap();
+        assert!(
+            up < seeded && seeded < installed && installed < end,
+            "{settle}"
+        );
+        assert!(
+            settle[installed..end].trim_end().ends_with("fi"),
+            "{settle}"
+        );
+        assert_bash_parses_without_early_close(&settle);
+        for plain in [
+            settle_script(None, &nova, None, &hosts),
+            settle_script(None, &nova, Some(&mtty), &hosts),
+            settle_script(None, &nova, Some(&gpu), &[]),
+        ] {
+            assert!(!plain.contains("nova.pci_devices"), "{plain}");
+            assert!(!plain.contains("nvidia-smi"), "{plain}");
+        }
+    }
+
+    /// Runs the seed program against a fake `docker` that plays MariaDB: the compute node is
+    /// unknown on the first query of each host, and `missing` hosts never appear. Returns the
+    /// program's result and the fake's log directory.
+    #[cfg(unix)]
+    fn run_pci_seed_with_passwords(
+        gpu: &crate::model::GpuConfig,
+        hosts: &[String],
+        missing: Option<&str>,
+        count: Option<&str>,
+        passwords_yml: &str,
+    ) -> (std::process::Output, tempfile::TempDir) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::write(dir.path().join("passwords.yml"), passwords_yml).unwrap();
+        let docker = bin.join("docker");
+        std::fs::write(
+            &docker,
+            r#"#!/bin/sh
+n=$(cat "$FAKE_LOG/count" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo "$n" > "$FAKE_LOG/count"
+printf '%s\n' "$@" > "$FAKE_LOG/call$n.argv"
+[ "$MYSQL_PWD" = s3cr3t-pw ] && echo yes > "$FAKE_LOG/call$n.env"
+cat > "$FAKE_LOG/call$n.sql"
+if grep 'FROM compute_nodes' "$FAKE_LOG/call$n.sql" >/dev/null; then
+  host=$(sed -n "s/.*hypervisor_hostname = '\([^']*\)' OR.*/\1/p" "$FAKE_LOG/call$n.sql")
+  [ "$host" = "$FAKE_MISSING" ] && exit 0
+  if [ -f "$FAKE_LOG/seen-$host" ]; then echo "${host##*-}7"; else : > "$FAKE_LOG/seen-$host"; fi
+elif grep 'COUNT(\*)' "$FAKE_LOG/call$n.sql" >/dev/null; then
+  echo "$FAKE_COUNT"
+fi
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let script = gpu_pci_seed_script(Some(gpu), hosts);
+        let args_line = script
+            .lines()
+            .find(|line| line.starts_with("python3 - "))
+            .unwrap();
+        let args: Vec<String> = args_line
+            .trim_end_matches(" <<'PY'")
+            .split(' ')
+            .skip(2)
+            .map(|word| word.trim_matches('\'').to_owned())
+            .collect();
+        let program = python_blocks(&script)
+            .remove(0)
+            .replace(
+                "/etc/kolla/passwords.yml",
+                dir.path().join("passwords.yml").to_str().unwrap(),
+            )
+            .replace("time.sleep(5)", "time.sleep(0)");
+        let program_path = dir.path().join("seed.py");
+        std::fs::write(&program_path, program).unwrap();
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let output = Command::new("python3")
+            .arg(&program_path)
+            .args(&args)
+            .env("PATH", path)
+            .env("FAKE_LOG", dir.path())
+            .env("FAKE_MISSING", missing.unwrap_or("-"))
+            .env(
+                "FAKE_COUNT",
+                count.unwrap_or(&gpu.device_count().to_string()),
+            )
+            .output()
+            .unwrap();
+        (output, dir)
+    }
+
+    #[cfg(unix)]
+    fn run_pci_seed(
+        gpu: &crate::model::GpuConfig,
+        hosts: &[String],
+        missing: Option<&str>,
+        count: Option<&str>,
+    ) -> (std::process::Output, tempfile::TempDir) {
+        run_pci_seed_with_passwords(
+            gpu,
+            hosts,
+            missing,
+            count,
+            "other: x\ndatabase_password: s3cr3t-pw\nkeystone_database_password: no\n",
+        )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_pci_seed_program_upserts_each_device_and_keeps_the_password_off_argv() {
+        let gpu = simulated_gpu_with(2);
+        let hosts = compute_hosts(1);
+        let (output, dir) = run_pci_seed(&gpu, &hosts, None, None);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stdout}{stderr}");
+        assert!(stdout.contains("stackbox-compute-1: 2 PCI device(s) seeded (compute node 17)"));
+        let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+        // (b) the first lookup found nothing; the retry resolved the id.
+        assert!(read("call1.sql").contains("FROM compute_nodes"));
+        assert!(read("call2.sql").contains("FROM compute_nodes"));
+        // (c) both devices in one statement batch, with the exact column values.
+        let insert = read("call3.sql");
+        for expected in [
+            "INSERT INTO pci_devices",
+            "NULL, 0, '", // deleted_at NULL, deleted 0
+            ", 17, '0000:84:00.0', '10de', '20b0', 'type-PF', 'pci_0000_84_00_0', 'label_10de_20b0', 'available', NULL, '{}', NULL, 0, NULL)",
+            ", 17, '0000:85:00.0', '10de', '20b0', 'type-PF', 'pci_0000_85_00_0', 'label_10de_20b0', 'available', NULL, '{}', NULL, 0, NULL)",
+            "ON DUPLICATE KEY UPDATE updated_at = UTC_TIMESTAMP()",
+            "status = IF(instance_uuid IS NULL, 'available', status)",
+        ] {
+            assert!(insert.contains(expected), "{expected}\n{insert}");
+        }
+        // The row uuid is the deterministic v5 of the host and address.
+        let uuid = uuid::Uuid::new_v5(
+            &uuid::Uuid::NAMESPACE_URL,
+            b"stackbox-pci:stackbox-compute-1:0000:84:00.0",
+        );
+        assert!(insert.contains(&format!("'{uuid}'")), "{insert}");
+        // (d) the count check ran after the writes.
+        let count = read("call4.sql");
+        assert!(count.contains("COUNT(*) FROM pci_devices WHERE compute_node_id = 17 AND deleted = 0 AND address IN ('0000:84:00.0', '0000:85:00.0')"));
+        // (a) the password travels in the environment only.
+        for call in 1..=4 {
+            let argv = read(&format!("call{call}.argv"));
+            assert!(
+                argv.contains("MYSQL_PWD\n") && !argv.contains("s3cr3t"),
+                "{argv}"
+            );
+            assert!(argv.contains("-i\n-e\nMYSQL_PWD\nmariadb\nsh\n-c\n"));
+            assert!(argv.contains("exec mariadb -uroot -D nova -N -B"));
+            assert!(argv.contains("exec mysql -uroot -D nova -N -B"));
+            assert_eq!(read(&format!("call{call}.env")).trim(), "yes");
+        }
+        assert!(!stdout.contains("s3cr3t") && !stderr.contains("s3cr3t"));
+        // Quoted values and inline comments in passwords.yml still decode to the bare password.
+        for yaml in [
+            "database_password: \"s3cr3t-pw\" # generated\n",
+            "database_password: 's3cr3t-pw' # generated\n",
+            "database_password: s3cr3t-pw # generated\n",
+        ] {
+            let (out, d) = run_pci_seed_with_passwords(&gpu, &hosts, None, None, yaml);
+            assert!(
+                out.status.success(),
+                "{yaml}: {}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(
+                std::fs::read_to_string(d.path().join("call1.env"))
+                    .unwrap()
+                    .trim(),
+                "yes"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_pci_seed_program_fails_on_a_missing_compute_node_or_a_short_count() {
+        let gpu = simulated_gpu_with(2);
+        let hosts = compute_hosts(2);
+        let (output, dir) = run_pci_seed(&gpu, &hosts, Some("stackbox-compute-2"), None);
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("no nova.compute_nodes row for: stackbox-compute-2"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("s3cr3t"));
+        // Nothing was written for the hosts that did resolve.
+        for entry in std::fs::read_dir(dir.path()).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            if name.ends_with(".sql") {
+                let sql = std::fs::read_to_string(dir.path().join(&name)).unwrap();
+                assert!(!sql.contains("INSERT INTO"), "{name}");
+            }
+        }
+        let (output, _) = run_pci_seed(&gpu, &hosts[..1], None, Some("1"));
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("1 of 2 seeded PCI devices are active"),
+            "{stderr}"
+        );
+    }
+
     /// Every `<<'PY'` program of a GPU stackbox's verify script must still parse as Python after
     /// `format!` has turned `{{` into `{`.
     #[test]
@@ -4823,9 +5383,10 @@ mod tests {
         ] {
             let script = verify_script(&components, 2, OPENSTACK_RELEASE, Some(&gpu));
             let blocks = python_blocks(&script);
-            // The simulated script advertises, checks and allocates; mtty checks and allocates.
+            // The simulated script advertises, seeds the PCI table, checks and allocates; mtty checks
+            // and allocates.
             let expected = match gpu.mode {
-                crate::model::GpuMode::Simulated => 3,
+                crate::model::GpuMode::Simulated => 4,
                 crate::model::GpuMode::Mtty => 2,
             };
             assert_eq!(blocks.len(), expected, "{script}");
