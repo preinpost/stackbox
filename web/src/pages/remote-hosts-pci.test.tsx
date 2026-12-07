@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { RemoteHostsPage } from "./remote-hosts";
@@ -200,8 +200,16 @@ function renderPci(
   return { calls };
 }
 
+async function openPci() {
+  const toggle = await screen.findByRole("button", { name: /PCI 패스스루 장치/ });
+  if (toggle.getAttribute("aria-expanded") !== "true") {
+    fireEvent.click(toggle);
+  }
+}
+
 /** The list row for one device, once the host list has loaded, so its buttons can be checked in place. */
 async function rowOf(bdf: string) {
+  await openPci();
   const row = (await screen.findByText(bdf)).closest("li");
   if (!row) throw new Error(`no row for ${bdf}`);
   return within(row);
@@ -375,6 +383,7 @@ test("protected devices stay folded until opened, and show their reasons when th
   renderPci([hostWith(true)]);
   const user = userEvent.setup();
 
+  await openPci();
   const toggle = await screen.findByRole("button", {
     name: "시스템 보호·미분리 장치 3개 보기",
   });
@@ -467,4 +476,27 @@ test("a failed unbind names the release, not the old 원복 wording", async () =
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toContain("0000:04:00.3 바인딩 해제가 실패했습니다.");
   expect(alert.textContent).not.toContain("원복");
+});
+
+test("the PCI section is folded by default with a summary, opens on click and folds again", async () => {
+  renderPci([hostWith(true)]);
+  const user = userEvent.setup();
+
+  const heading = await screen.findByRole("heading", { level: 4, name: /PCI 패스스루 장치/ });
+  const toggle = within(heading).getByRole("button", { name: /PCI 패스스루 장치/ });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(toggle.textContent).toContain("vfio-pci 2개");
+  expect(toggle.textContent).toContain("바인딩 가능 1개");
+  expect(screen.queryByText("0000:02:00.0")).toBeNull();
+  expect(screen.queryByRole("button", { name: /시스템 보호·미분리 장치/ })).toBeNull();
+  // The helper actions stay reachable while folded.
+  expect(screen.getByRole("button", { name: "헬퍼 재설치" })).toBeTruthy();
+
+  await user.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByText("0000:02:00.0")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "시스템 보호·미분리 장치 3개 보기" })).toBeTruthy();
+
+  await user.click(toggle);
+  expect(screen.queryByText("0000:02:00.0")).toBeNull();
 });
