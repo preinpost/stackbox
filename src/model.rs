@@ -2003,15 +2003,64 @@ pub struct SnapshotArchive {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
 }
+/// Stage of an in-progress snapshot export or import transfer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferPhase {
+    /// Exporting VM snapshot disk(s) into `.msb` archive(s).
+    Exporting,
+    /// Packing multi-node `.msb` archives into a single bundle tar.
+    Packing,
+    /// Streaming an exported archive between a remote host and the coordinator.
+    Streaming,
+    /// Uploading the archive to an S3-compatible bucket.
+    Uploading,
+    /// Downloading the archive from an S3-compatible bucket.
+    Downloading,
+    /// Loading a downloaded archive into microsandbox.
+    Importing,
+}
+/// Live progress reported during a snapshot transfer operation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TransferProgress {
+    pub phase: TransferPhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_index: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_total: Option<u32>,
+    pub done_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_bytes: Option<u64>,
+}
+fn is_false(value: &bool) -> bool {
+    !*value
+}
 /// An export to, or import from, a bucket in progress.
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct SnapshotTransfer {
     pub bucket: String,
     pub key: String,
-    /// Bytes uploaded or downloaded so far.
+    /// Bytes moved so far in the current phase.
     pub done_bytes: u64,
-    /// Archive size; `None` while an export is still writing the archive.
+    /// Total bytes for the current phase; `None` while an export is still compressing a VM disk.
     pub total_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<TransferPhase>,
+    /// VM suffix being processed when exporting a multi-node snapshot (`control`, `compute-1`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    /// 1-based index of `node` within a multi-node export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_index: Option<u32>,
+    /// Total number of nodes in a multi-node export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_total: Option<u32>,
+    /// True when the remote host is uploading directly to the bucket with presigned URLs.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub direct: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct SnapshotRecord {

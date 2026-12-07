@@ -207,6 +207,37 @@ pub enum Operation {
         transfer_id: String,
         reference: String,
     },
+    /// Export a single-VM or multi-node snapshot into transfer `transfer_id`'s staging file
+    /// (packing a multi-node bundle tar on this host when `nodes` is non-empty) and emit
+    /// transfer progress frames. Returns `Reply::Archived { sha256, size_bytes }`.
+    ExportBundleArchive {
+        transfer_id: String,
+        reference: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        nodes: Vec<(String, String)>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compute: Option<crate::model::ComputeSize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gpu: Option<crate::model::GpuConfig>,
+    },
+    /// Upload a contiguous range of multipart parts (`first_part..first_part + part_urls.len()`)
+    /// from transfer `transfer_id`'s staging file directly to a bucket via presigned PUT URLs,
+    /// without receiving the bucket's secret key. Emits upload progress frames and returns
+    /// `Reply::UploadedParts { parts }`. Leaves the staging file on disk until `DiscardArchive`
+    /// or `SendArchive` removes it.
+    UploadArchiveParts {
+        transfer_id: String,
+        part_size: u64,
+        first_part: u32,
+        part_urls: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ca_pem: Option<String>,
+        size_bytes: u64,
+    },
+    /// Remove transfer `transfer_id`'s staging files if still present on this host.
+    DiscardArchive {
+        transfer_id: String,
+    },
     /// Stream transfer `transfer_id`'s staging file to the coordinator as `Frame::Terminal`
     /// output, then delete it. Like a shell, stdin stays open until the session ends, but
     /// nothing is read from it.
@@ -366,7 +397,10 @@ impl Operation {
             | Self::ReceiveArchive { .. }
             | Self::ImportArchive { .. }
             | Self::ExportArchive { .. }
+            | Self::ExportBundleArchive { .. }
+            | Self::UploadArchiveParts { .. }
             | Self::SendArchive { .. } => 7200,
+            Self::DiscardArchive { .. } => 60,
             Self::VerifyVm => 300,
             // Downloads the release bundle; the script itself stops after 600 s.
             Self::InstallMsb => 660,
@@ -463,6 +497,12 @@ pub enum Frame {
         index: u32,
         total: u32,
     },
+    /// Byte and phase progress of an archive export, bundle pack, or direct bucket upload.
+    /// Older coordinators never send `ExportBundleArchive` or `UploadArchiveParts`, so they
+    /// never receive this frame.
+    Transfer {
+        progress: crate::model::TransferProgress,
+    },
     Output {
         message: String,
     },
@@ -522,10 +562,15 @@ pub enum Reply {
     Imported {
         snapshot: ImportedSnapshot,
     },
-    /// The answer to `ExportArchive`: what `SendArchive` will stream.
+    /// The answer to `ExportArchive` and `ExportBundleArchive`: what `UploadArchiveParts` or
+    /// `SendArchive` will move.
     Archived {
         sha256: String,
         size_bytes: u64,
+    },
+    /// The answer to `UploadArchiveParts`: `(part_number, etag)` for each uploaded part.
+    UploadedParts {
+        parts: Vec<(u32, String)>,
     },
     /// The answer to `FindSnapshot`: the msb reference of the cached copy, if any.
     /// For a multi-node snapshot, `nodes` holds every VM's reference on this host.
@@ -582,6 +627,13 @@ impl Operation {
     fn reports_steps(&self) -> bool {
         matches!(self, Self::Freeze { .. })
     }
+    /// Whether the agent may report snapshot transfer progress frames while running this operation.
+    fn reports_transfer(&self) -> bool {
+        matches!(
+            self,
+            Self::ExportBundleArchive { .. } | Self::UploadArchiveParts { .. }
+        )
+    }
     /// Whether the agent may stream command output while running this operation.
     fn reports_output(&self) -> bool {
         !matches!(
@@ -634,6 +686,9 @@ pub fn deliver(
         Frame::Step { step } if operation.reports_progress() => DeployEvent::Step(step),
         Frame::Progress { step, index, total } if operation.reports_steps() => {
             DeployEvent::Progress(crate::kolla::StepProgress { step, index, total })
+        }
+        Frame::Transfer { progress } if operation.reports_transfer() => {
+            DeployEvent::Transfer(progress)
         }
         Frame::Output { message } if operation.reports_output() => DeployEvent::Output(message),
         _ => anyhow::bail!("unexpected stackbox-agent progress event"),

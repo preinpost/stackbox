@@ -13,6 +13,7 @@
 use crate::model::{ComputeSize, GpuConfig};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     fs::File,
     io::{Read, Write},
@@ -60,6 +61,18 @@ pub fn pack(
     compute: Option<ComputeSize>,
     gpu: Option<GpuConfig>,
 ) -> Result<()> {
+    pack_with_progress(output, nodes, compute, gpu, |_, _| {}).map(|_| ())
+}
+
+/// Write a multi-node bundle tar at `output`, hashing the archive in the same pass and calling
+/// `progress(done_bytes, total_bytes)` as bytes are written. Returns `(hex_sha256, size_bytes)`.
+pub fn pack_with_progress(
+    output: &Path,
+    nodes: &[(String, PathBuf)],
+    compute: Option<ComputeSize>,
+    gpu: Option<GpuConfig>,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<(String, u64)> {
     ensure!(!nodes.is_empty(), "bundle requires at least one node");
     let manifest = BundleManifest {
         schema: BUNDLE_SCHEMA,
@@ -77,9 +90,25 @@ pub fn pack(
         gpu,
     };
     let manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
+    let mut expected_total = tar_entry_bytes(manifest_bytes.len() as u64) + 1024;
+    for (_, path) in nodes {
+        let len = std::fs::metadata(path)
+            .with_context(|| format!("stat node archive {}", path.display()))?
+            .len();
+        expected_total += tar_entry_bytes(len);
+    }
     let file = File::create(output)
         .with_context(|| format!("create bundle archive {}", output.display()))?;
-    let mut builder = tar::Builder::new(file);
+    progress(0, expected_total);
+    let writer = HashingProgressWriter {
+        inner: file,
+        hash: Sha256::new(),
+        written: 0,
+        last_reported: 0,
+        expected_total,
+        progress: &mut progress,
+    };
+    let mut builder = tar::Builder::new(writer);
 
     let mut header = tar::Header::new_gnu();
     header.set_size(manifest_bytes.len() as u64);
@@ -97,10 +126,50 @@ pub fn pack(
             .with_context(|| format!("append {} to bundle", entry.file))?;
     }
 
-    let mut file = builder.into_inner().context("finish bundle tar")?;
-    file.flush()?;
-    file.sync_all()?;
-    Ok(())
+    let mut writer = builder.into_inner().context("finish bundle tar")?;
+    writer.inner.flush()?;
+    writer.inner.sync_all()?;
+    let size = writer.written;
+    let sha256: String = writer
+        .hash
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    (writer.progress)(size, size);
+    Ok((sha256, size))
+}
+
+fn tar_entry_bytes(payload: u64) -> u64 {
+    512 + payload.div_ceil(512) * 512
+}
+
+struct HashingProgressWriter<'a, W, F> {
+    inner: W,
+    hash: Sha256,
+    written: u64,
+    last_reported: u64,
+    expected_total: u64,
+    progress: &'a mut F,
+}
+
+impl<W: Write, F: FnMut(u64, u64)> Write for HashingProgressWriter<'_, W, F> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        const REPORT_STEP: u64 = 16 * 1024 * 1024;
+        let n = self.inner.write(buf)?;
+        self.hash.update(&buf[..n]);
+        self.written += n as u64;
+        if self.written >= self.last_reported + REPORT_STEP {
+            self.last_reported = self.written;
+            let total = self.expected_total.max(self.written);
+            (self.progress)(self.written, total);
+        }
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
 }
 
 /// Returns `true` when `path` is a stackbox multi-node bundle tar (first tar entry is

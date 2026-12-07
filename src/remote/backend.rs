@@ -74,6 +74,18 @@ impl AgentBackend {
             _ => bail!("unexpected stackbox-agent hello response"),
         }
     }
+    /// Whether the host's agent matches this coordinator's build and supports direct
+    /// presigned bucket uploads (`ExportBundleArchive`, `UploadArchiveParts`, `DiscardArchive`).
+    pub async fn supports_direct_upload(&self) -> Result<bool> {
+        match self.call(Operation::Hello, None).await? {
+            Reply::Hello {
+                build_id,
+                supports_template_transfer,
+                ..
+            } => Ok(supports_template_transfer && build_id == crate::BUILD_ID),
+            _ => bail!("unexpected stackbox-agent hello response"),
+        }
+    }
     /// The reference of the copy of `snapshot_id` this coordinator left on the host.
     pub async fn find_snapshot(
         &self,
@@ -190,6 +202,72 @@ impl AgentBackend {
             Reply::Archived { sha256, size_bytes } => Ok((sha256, size_bytes)),
             _ => bail!("unexpected stackbox-agent export response"),
         }
+    }
+    /// Export a single-VM or multi-node snapshot into transfer `transfer_id`'s staging file on
+    /// the host, packing multi-node archives locally there. Emits `DeployEvent::Transfer`
+    /// progress to `sink` and returns `(sha256, size_bytes)`.
+    pub async fn export_bundle_archive(
+        &self,
+        transfer_id: String,
+        reference: String,
+        nodes: Vec<(String, String)>,
+        compute: Option<crate::model::ComputeSize>,
+        gpu: Option<crate::model::GpuConfig>,
+        sink: EventSink,
+    ) -> Result<(String, u64)> {
+        match self
+            .call(
+                Operation::ExportBundleArchive {
+                    transfer_id,
+                    reference,
+                    nodes,
+                    compute,
+                    gpu,
+                },
+                Some(sink),
+            )
+            .await?
+        {
+            Reply::Archived { sha256, size_bytes } => Ok((sha256, size_bytes)),
+            _ => bail!("unexpected stackbox-agent bundle export response"),
+        }
+    }
+    /// Upload a batch of multipart parts from transfer `transfer_id`'s staged archive directly
+    /// to a bucket via presigned PUT URLs. Emits `DeployEvent::Transfer` progress to `sink` and
+    /// returns `(part_number, etag)` for each part.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn upload_archive_parts(
+        &self,
+        transfer_id: String,
+        size_bytes: u64,
+        part_size: u64,
+        first_part: u32,
+        part_urls: Vec<String>,
+        ca_pem: Option<String>,
+        sink: EventSink,
+    ) -> Result<Vec<(u32, String)>> {
+        match self
+            .call(
+                Operation::UploadArchiveParts {
+                    transfer_id,
+                    part_size,
+                    first_part,
+                    part_urls,
+                    ca_pem,
+                    size_bytes,
+                },
+                Some(sink),
+            )
+            .await?
+        {
+            Reply::UploadedParts { parts } => Ok(parts),
+            _ => bail!("unexpected stackbox-agent upload response"),
+        }
+    }
+    /// Delete transfer `transfer_id`'s staging files on the host if still present.
+    pub async fn discard_archive(&self, transfer_id: String) -> Result<()> {
+        self.done(Operation::DiscardArchive { transfer_id }, None)
+            .await
     }
     /// Stream transfer `transfer_id`'s exported archive from the host into `path`, which
     /// must end up `size_bytes` long with SHA-256 `sha256`; `progress` gets the bytes

@@ -2156,15 +2156,30 @@ export interface components {
     /** @description An export to, or import from, a bucket in progress. */
     SnapshotTransfer: {
       bucket: string;
+      /** @description True when the remote host is uploading directly to the bucket with presigned URLs. */
+      direct?: boolean;
       /**
        * Format: int64
-       * @description Bytes uploaded or downloaded so far.
+       * @description Bytes moved so far in the current phase.
        */
       done_bytes: number;
       key: string;
+      /** @description VM suffix being processed when exporting a multi-node snapshot (`control`, `compute-1`, ...). */
+      node?: string | null;
+      /**
+       * Format: int32
+       * @description 1-based index of `node` within a multi-node export.
+       */
+      node_index?: number | null;
+      /**
+       * Format: int32
+       * @description Total number of nodes in a multi-node export.
+       */
+      node_total?: number | null;
+      phase?: null | components["schemas"]["TransferPhase"];
       /**
        * Format: int64
-       * @description Archive size; `None` while an export is still writing the archive.
+       * @description Total bytes for the current phase; `None` while an export is still compressing a VM disk.
        */
       total_bytes?: number | null;
     };
@@ -2314,6 +2329,17 @@ export interface components {
      * @enum {string}
      */
     TemplateRole: "control" | "compute";
+    /**
+     * @description Stage of an in-progress snapshot export or import transfer.
+     * @enum {string}
+     */
+    TransferPhase:
+      | "exporting"
+      | "packing"
+      | "streaming"
+      | "uploading"
+      | "downloading"
+      | "importing";
     TunnelStatus: {
       /**
        * Format: int64

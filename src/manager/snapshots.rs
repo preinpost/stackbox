@@ -327,6 +327,27 @@ fn archive_metadata(
     }
 }
 
+enum RemoteDirectOutcome {
+    Uploaded(crate::s3::client::Transferred),
+    /// The remote agent staged the archive (`transfer_id`), but direct S3 upload failed.
+    FallbackStaged {
+        transfer_id: String,
+        sha256: String,
+        size_bytes: u64,
+    },
+    /// The remote agent predates direct presigned uploads; use the legacy export/stream path.
+    FallbackLegacy,
+}
+
+#[derive(Default)]
+struct TransferReporter {
+    phase: Option<crate::model::TransferPhase>,
+    node: Option<String>,
+    direct: bool,
+    has_total: bool,
+    last_bytes: Option<u64>,
+}
+
 enum Target {
     File(PathBuf),
     /// `key` is resolved against the bucket's prefix when the export is accepted.
@@ -1102,6 +1123,11 @@ impl StackboxManager {
                     key: key.clone(),
                     done_bytes: 0,
                     total_bytes: None,
+                    phase: Some(crate::model::TransferPhase::Exporting),
+                    node: None,
+                    node_index: None,
+                    node_total: None,
+                    direct: false,
                 }),
                 _ => None,
             };
@@ -1197,8 +1223,11 @@ impl StackboxManager {
         let _ = std::fs::remove_file(&path);
         Ok(path)
     }
-    /// Write the archive locally, upload it, then delete the local copy. Its metadata file
-    /// goes up last, then the bucket's index is brought up to date.
+    /// Export and upload a snapshot to a registered bucket. When the snapshot's original lives
+    /// on a remote host whose agent supports direct presigned uploads, the host exports/packs
+    /// and uploads its parts directly to the bucket without streaming the archive through the
+    /// coordinator (and without receiving the bucket's secret key). If the host cannot reach
+    /// the bucket, the already-staged archive is streamed through the coordinator instead.
     async fn run_upload(
         &self,
         id: &str,
@@ -1206,6 +1235,7 @@ impl StackboxManager {
         bucket_id: &str,
         key: &str,
     ) -> Result<SnapshotArchive> {
+        use crate::model::{TransferPhase, TransferProgress};
         let _permit = self.0.snapshot_gate.acquire().await?;
         let snapshot = self.snapshot(id)?;
         let (bucket, client) = self.s3_client(bucket_id)?;
@@ -1214,44 +1244,93 @@ impl StackboxManager {
         if client.head(key).await?.is_some() {
             return Err(anyhow!("{location} already exists"));
         }
-        let archive = self.transfer_path(id, "export")?;
-        let uploaded = async {
-            self.export_original(&snapshot, reference, &archive, &None)
-                .await?;
-            let upload_id = client.start_upload(key).await?;
-            self.update(|state| {
-                state.uploads.insert(
-                    upload_id.clone(),
-                    crate::s3::PendingUpload {
-                        bucket: bucket_id.into(),
-                        key: key.into(),
-                    },
-                );
-                Ok(())
-            })?;
-            let mut reported = None;
-            let uploaded = client
-                .upload(&archive, key, &upload_id, |done, total| {
-                    self.report(id, &mut reported, done, Some(total))
-                })
-                .await;
-            match &uploaded {
-                Err(_) => {
-                    // Left unaborted, the parts would stay billed.
-                    match client.abort_upload(key, &upload_id).await {
-                        Ok(()) => self.forget_upload(&upload_id),
-                        Err(error) => eprintln!(
-                            "cannot abort the upload of {location}; it is retried at the next start: {error:#}"
-                        ),
+
+        let remote_origin = self.read(|state| {
+            let host_id = origin_host(state, &snapshot)?;
+            let kind = state.hosts.get(&host_id)?.host.kind;
+            (snapshot.host_id.is_some() && kind != crate::remote::HostKind::Local)
+                .then_some(host_id)
+        })?;
+
+        let uploaded = if let Some(host_id) = remote_origin {
+            match self
+                .try_remote_direct_upload(
+                    id, &snapshot, &host_id, &reference, bucket_id, &bucket, &client, key,
+                    &location,
+                )
+                .await?
+            {
+                RemoteDirectOutcome::Uploaded(transferred) => transferred,
+                RemoteDirectOutcome::FallbackStaged {
+                    transfer_id,
+                    sha256,
+                    size_bytes,
+                } => {
+                    let archive = self.transfer_path(id, "export")?;
+                    let agent = self.host_agent(&host_id)?;
+                    let streamed = async {
+                        let mut reporter = TransferReporter::default();
+                        self.record_transfer(
+                            id,
+                            &mut reporter,
+                            TransferProgress {
+                                phase: TransferPhase::Streaming,
+                                node: None,
+                                node_index: None,
+                                node_total: None,
+                                done_bytes: 0,
+                                total_bytes: Some(size_bytes),
+                            },
+                            false,
+                        );
+                        let received = agent
+                            .receive_archive(
+                                transfer_id.clone(),
+                                archive.clone(),
+                                (sha256, size_bytes),
+                                |done| {
+                                    self.record_transfer(
+                                        id,
+                                        &mut reporter,
+                                        TransferProgress {
+                                            phase: TransferPhase::Streaming,
+                                            node: None,
+                                            node_index: None,
+                                            node_total: None,
+                                            done_bytes: done,
+                                            total_bytes: Some(size_bytes),
+                                        },
+                                        false,
+                                    );
+                                },
+                            )
+                            .await
+                            .with_context(|| format!("stream snapshot {id} from host {host_id}"));
+                        if let Err(error) = received {
+                            let _ = agent.discard_archive(transfer_id).await;
+                            return Err(error);
+                        }
+                        self.upload_local_archive(id, &archive, bucket_id, &client, key, &location)
+                            .await
                     }
+                    .await;
+                    let _ = std::fs::remove_file(&archive);
+                    streamed?
                 }
-                Ok(_) => self.forget_upload(&upload_id),
+                RemoteDirectOutcome::FallbackLegacy => {
+                    self.export_and_upload_locally(
+                        id, &snapshot, reference, bucket_id, &client, key, &location,
+                    )
+                    .await?
+                }
             }
-            uploaded
-        }
-        .await;
-        let _ = std::fs::remove_file(&archive);
-        let uploaded = uploaded?;
+        } else {
+            self.export_and_upload_locally(
+                id, &snapshot, reference, bucket_id, &client, key, &location,
+            )
+            .await?
+        };
+
         let exported_at = now();
         let metadata = archive_metadata(&snapshot, key, &uploaded, exported_at);
         self.publish_metadata(&bucket, &client, metadata)
@@ -1268,17 +1347,293 @@ impl StackboxManager {
             sha256: Some(uploaded.sha256),
         })
     }
-    /// Record transfer progress, at most once per 64 MiB so the state file is not rewritten per chunk.
-    fn report(&self, id: &str, reported: &mut Option<u64>, done: u64, total: Option<u64>) {
+
+    #[allow(clippy::too_many_arguments)]
+    async fn try_remote_direct_upload(
+        &self,
+        id: &str,
+        snapshot: &SnapshotRecord,
+        host_id: &str,
+        reference: &str,
+        bucket_id: &str,
+        bucket: &crate::s3::Bucket,
+        client: &crate::s3::Client,
+        key: &str,
+        location: &str,
+    ) -> Result<RemoteDirectOutcome> {
+        use crate::model::{TransferPhase, TransferProgress};
+        // Keep each UploadArchiveParts RPC well below the 128 KiB stdio request limit even with a CA bundle.
+        const UPLOAD_URL_BATCH: u32 = 32;
+        const PRESIGNED_UPLOAD_FOR: u64 = 6 * 3600;
+
+        let agent = self.host_agent(host_id)?;
+        if !agent.supports_direct_upload().await? {
+            return Ok(RemoteDirectOutcome::FallbackLegacy);
+        }
+
+        let transfer_id = uuid::Uuid::new_v4().to_string();
+        let nodes: Vec<(String, String)> = snapshot
+            .nodes
+            .iter()
+            .map(|n| (n.node.clone(), n.reference.clone()))
+            .collect();
+        let export_sink = self.transfer_sink(id, true);
+        let (sha256, size_bytes) = agent
+            .export_bundle_archive(
+                transfer_id.clone(),
+                reference.to_owned(),
+                nodes,
+                snapshot.plan.compute,
+                snapshot.plan.gpu.clone(),
+                export_sink,
+            )
+            .await
+            .with_context(|| format!("export snapshot {id} on host {host_id}"))?;
+
+        let upload_id = match client.start_upload(key).await {
+            Ok(upload_id) => upload_id,
+            Err(error) => {
+                let _ = agent.discard_archive(transfer_id).await;
+                return Err(error);
+            }
+        };
+        if let Err(error) = self.update(|state| {
+            state.uploads.insert(
+                upload_id.clone(),
+                crate::s3::PendingUpload {
+                    bucket: bucket_id.into(),
+                    key: key.into(),
+                },
+            );
+            Ok(())
+        }) {
+            let _ = client.abort_upload(key, &upload_id).await;
+            let _ = agent.discard_archive(transfer_id).await;
+            return Err(error);
+        }
+
+        let part_size = client.part_size_for(size_bytes);
+        let total_parts = size_bytes.div_ceil(part_size).max(1) as u32;
+        let mut reporter = TransferReporter::default();
+        self.record_transfer(
+            id,
+            &mut reporter,
+            TransferProgress {
+                phase: TransferPhase::Uploading,
+                node: None,
+                node_index: None,
+                node_total: None,
+                done_bytes: 0,
+                total_bytes: Some(size_bytes),
+            },
+            true,
+        );
+
+        let upload_sink = self.transfer_sink(id, true);
+        let mut all_parts = Vec::with_capacity(total_parts as usize);
+        let mut first_part = 1u32;
+        let parts_result = async {
+            while first_part <= total_parts {
+                let last_part = (first_part + UPLOAD_URL_BATCH - 1).min(total_parts);
+                let mut urls = Vec::with_capacity((last_part - first_part + 1) as usize);
+                for part_number in first_part..=last_part {
+                    urls.push(
+                        client
+                            .presign_upload_part(
+                                key,
+                                &upload_id,
+                                part_number,
+                                PRESIGNED_UPLOAD_FOR,
+                            )?
+                            .to_string(),
+                    );
+                }
+                let batch = agent
+                    .upload_archive_parts(
+                        transfer_id.clone(),
+                        size_bytes,
+                        part_size,
+                        first_part,
+                        urls,
+                        bucket.ca_pem.clone(),
+                        upload_sink.clone(),
+                    )
+                    .await?;
+                all_parts.extend(batch);
+                first_part = last_part + 1;
+            }
+            Ok::<_, anyhow::Error>(all_parts)
+        }
+        .await;
+
+        let all_parts = match parts_result {
+            Ok(parts) => parts,
+            Err(error) => {
+                match client.abort_upload(key, &upload_id).await {
+                    Ok(()) => self.forget_upload(&upload_id),
+                    Err(abort_err) => eprintln!(
+                        "cannot abort the upload of {location}; it is retried at the next start: {abort_err:#}"
+                    ),
+                }
+                eprintln!(
+                    "host {host_id} could not upload {location} directly ({error:#}); streaming through coordinator instead"
+                );
+                return Ok(RemoteDirectOutcome::FallbackStaged {
+                    transfer_id,
+                    sha256,
+                    size_bytes,
+                });
+            }
+        };
+
+        let completed = client.complete_upload(key, &upload_id, &all_parts).await;
+        match &completed {
+            Ok(()) => self.forget_upload(&upload_id),
+            Err(_) => match client.abort_upload(key, &upload_id).await {
+                Ok(()) => self.forget_upload(&upload_id),
+                Err(abort_err) => eprintln!(
+                    "cannot abort the upload of {location}; it is retried at the next start: {abort_err:#}"
+                ),
+            },
+        }
+        let _ = agent.discard_archive(transfer_id).await;
+        completed?;
+        Ok(RemoteDirectOutcome::Uploaded(
+            crate::s3::client::Transferred {
+                size: size_bytes,
+                sha256,
+            },
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn export_and_upload_locally(
+        &self,
+        id: &str,
+        snapshot: &SnapshotRecord,
+        reference: String,
+        bucket_id: &str,
+        client: &crate::s3::Client,
+        key: &str,
+        location: &str,
+    ) -> Result<crate::s3::client::Transferred> {
+        let archive = self.transfer_path(id, "export")?;
+        let uploaded = async {
+            let sink = Some(self.transfer_sink(id, false));
+            self.export_original(snapshot, reference, &archive, &sink)
+                .await?;
+            self.upload_local_archive(id, &archive, bucket_id, client, key, location)
+                .await
+        }
+        .await;
+        let _ = std::fs::remove_file(&archive);
+        uploaded
+    }
+
+    async fn upload_local_archive(
+        &self,
+        id: &str,
+        archive: &Path,
+        bucket_id: &str,
+        client: &crate::s3::Client,
+        key: &str,
+        location: &str,
+    ) -> Result<crate::s3::client::Transferred> {
+        use crate::model::{TransferPhase, TransferProgress};
+        let upload_id = client.start_upload(key).await?;
+        self.update(|state| {
+            state.uploads.insert(
+                upload_id.clone(),
+                crate::s3::PendingUpload {
+                    bucket: bucket_id.into(),
+                    key: key.into(),
+                },
+            );
+            Ok(())
+        })?;
+        let mut reporter = TransferReporter::default();
+        let uploaded = client
+            .upload(archive, key, &upload_id, |done, total| {
+                self.record_transfer(
+                    id,
+                    &mut reporter,
+                    TransferProgress {
+                        phase: TransferPhase::Uploading,
+                        node: None,
+                        node_index: None,
+                        node_total: None,
+                        done_bytes: done,
+                        total_bytes: Some(total),
+                    },
+                    false,
+                );
+            })
+            .await;
+        match &uploaded {
+            Err(_) => {
+                // Left unaborted, the parts would stay billed.
+                match client.abort_upload(key, &upload_id).await {
+                    Ok(()) => self.forget_upload(&upload_id),
+                    Err(error) => eprintln!(
+                        "cannot abort the upload of {location}; it is retried at the next start: {error:#}"
+                    ),
+                }
+            }
+            Ok(_) => self.forget_upload(&upload_id),
+        }
+        uploaded
+    }
+
+    fn transfer_sink(&self, id: &str, direct: bool) -> super::EventSink {
+        let manager = self.clone();
+        let id = id.to_owned();
+        let reporter = std::sync::Mutex::new(TransferReporter::default());
+        Arc::new(move |event| {
+            if let crate::kolla::DeployEvent::Transfer(progress) = event
+                && let Ok(mut guard) = reporter.lock()
+            {
+                manager.record_transfer(&id, &mut guard, progress, direct);
+            }
+            Ok(())
+        })
+    }
+
+    /// Record transfer phase and byte progress, throttling within-phase updates to 64 MiB
+    /// while always writing phase/node transitions and completion immediately.
+    fn record_transfer(
+        &self,
+        id: &str,
+        reporter: &mut TransferReporter,
+        progress: crate::model::TransferProgress,
+        direct: bool,
+    ) {
         const STEP: u64 = 64 * 1024 * 1024;
-        if reported.is_some_and(|last| done < last + STEP && Some(done) != total) {
+        let same_stage = reporter.phase == Some(progress.phase)
+            && reporter.node == progress.node
+            && reporter.direct == direct
+            && reporter.has_total == progress.total_bytes.is_some();
+        if same_stage
+            && reporter.last_bytes.is_some_and(|last| {
+                progress.done_bytes < last + STEP
+                    && Some(progress.done_bytes) != progress.total_bytes
+            })
+        {
             return;
         }
-        *reported = Some(done);
+        reporter.phase = Some(progress.phase);
+        reporter.node = progress.node.clone();
+        reporter.direct = direct;
+        reporter.has_total = progress.total_bytes.is_some();
+        reporter.last_bytes = Some(progress.done_bytes);
         let saved = self.update_snapshot(id, |s| {
             if let Some(transfer) = &mut s.transfer {
-                transfer.done_bytes = done;
-                transfer.total_bytes = total;
+                transfer.done_bytes = progress.done_bytes;
+                transfer.total_bytes = progress.total_bytes;
+                transfer.phase = Some(progress.phase);
+                transfer.node = progress.node.clone();
+                transfer.node_index = progress.node_index;
+                transfer.node_total = progress.node_total;
+                transfer.direct = direct;
             }
         });
         if let Err(error) = saved {
@@ -1360,6 +1715,11 @@ impl StackboxManager {
                         key: key.clone(),
                         done_bytes: 0,
                         total_bytes: None,
+                        phase: Some(crate::model::TransferPhase::Downloading),
+                        node: None,
+                        node_index: None,
+                        node_total: None,
+                        direct: false,
                     })
                 }
                 Source::File(_) => None,
@@ -1456,10 +1816,23 @@ impl StackboxManager {
         let metadata = super::buckets::read_metadata(&client, key).await?;
         let archive = self.transfer_path(id, "import")?;
         let imported = async {
-            let mut reported = None;
+            use crate::model::{TransferPhase, TransferProgress};
+            let mut reporter = TransferReporter::default();
             let downloaded = client
                 .download(key, &archive, |done, total| {
-                    self.report(id, &mut reported, done, total)
+                    self.record_transfer(
+                        id,
+                        &mut reporter,
+                        TransferProgress {
+                            phase: TransferPhase::Downloading,
+                            node: None,
+                            node_index: None,
+                            node_total: None,
+                            done_bytes: done,
+                            total_bytes: total,
+                        },
+                        false,
+                    );
                 })
                 .await?;
             if let Some(metadata) = &metadata
@@ -1471,6 +1844,19 @@ impl StackboxManager {
                     metadata.sha256
                 ));
             }
+            self.record_transfer(
+                id,
+                &mut reporter,
+                TransferProgress {
+                    phase: TransferPhase::Importing,
+                    node: None,
+                    node_index: None,
+                    node_total: None,
+                    done_bytes: downloaded.size,
+                    total_bytes: Some(downloaded.size),
+                },
+                false,
+            );
             let imported = self.import_archive(&archive, id).await?;
             if let Some(metadata) = &metadata
                 && let Err(error) =

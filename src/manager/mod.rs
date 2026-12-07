@@ -3300,6 +3300,7 @@ impl StackboxManager {
                     )?;
                     return Ok(());
                 }
+                DeployEvent::Transfer(_) => return Ok(()),
                 DeployEvent::Output(message) => {
                     let phase = manager.job(&job.id)?.phase;
                     (phase, message)

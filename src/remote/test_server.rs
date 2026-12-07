@@ -580,6 +580,9 @@ impl server::Handler for Handler {
                 Operation::Freeze { .. }
                 | Operation::Impair { .. }
                 | Operation::ImportSnapshot { .. }
+                | Operation::ExportBundleArchive { .. }
+                | Operation::UploadArchiveParts { .. }
+                | Operation::DiscardArchive { .. }
                 | Operation::PciBind { .. }
                 | Operation::PciUnbind { .. }
                 | Operation::Inspect => {
