@@ -2756,8 +2756,21 @@ impl StackboxManager {
                         )
                         .await?;
                 }
+                let (gpu, compute_hosts) = stackbox
+                    .plan
+                    .as_ref()
+                    .map_or((None, Vec::new()), |plan| {
+                        (plan.gpu.clone(), plan.compute_hosts())
+                    });
                 backend
-                    .settle(stackbox.id, None, components, self.event_sink(job, None))
+                    .settle(
+                        stackbox.id,
+                        None,
+                        components,
+                        gpu,
+                        compute_hosts,
+                        self.event_sink(job, None),
+                    )
                     .await?;
             }
             JobKind::Snapshot => self.freeze_job(job, stackbox).await?,

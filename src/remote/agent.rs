@@ -1444,7 +1444,9 @@ impl Agent {
                     .settle(
                         id.into(),
                         rebind.clone(),
-                        entry.plan.components,
+                        entry.plan.components.clone(),
+                        entry.plan.gpu.clone(),
+                        entry.plan.compute_hosts(),
                         progress(emit),
                     )
                     .await?;
@@ -3036,5 +3038,101 @@ mod tests {
         });
         let out = session.run(script).await.unwrap();
         assert_eq!(out, "a\nb");
+    }
+
+    /// `Operation::Settle` carries no GPU fields on the wire: the agent reads the stackbox's
+    /// GPU config and compute hostnames from its own reservation so restored or settled
+    /// simulated-GPU stackboxes re-advertise providers, re-seed `nova.pci_devices`, and
+    /// refresh compute `nvidia-smi` without breaking older wire formats.
+    #[tokio::test]
+    async fn settle_forwards_the_reservations_gpu_and_compute_hosts() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Arc::new(Fake::default());
+        let agent = Agent {
+            dir: dir.path().into(),
+            backend: backend.clone(),
+            limits: Limits {
+                memory_budget_mib: 50000,
+                available_mib: 100000,
+                virtualization: true,
+                probe_ports: false,
+            },
+            runner: Runner::Inline,
+            pci_helper: crate::remote::pci::sudo_command(),
+            declared_host: false,
+        };
+        let aio = layout(&PlanRequest {
+            computes: 0,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(aio.compute_hosts().is_empty());
+
+        let gpu = crate::model::GpuConfig {
+            mode: crate::model::GpuMode::Simulated,
+            count: 2,
+            devices: Some(2),
+            ..Default::default()
+        };
+        let plan = layout(&PlanRequest {
+            computes: 2,
+            gpu: Some(gpu.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            plan.compute_hosts(),
+            vec!["stackbox-compute-1", "stackbox-compute-2"]
+        );
+
+        let owner = uuid::Uuid::new_v4().to_string();
+        let generation = uuid::Uuid::new_v4().to_string();
+        let silent: Emitter = Arc::new(|_| Ok(()));
+        agent
+            .execute(
+                request(
+                    &owner,
+                    Operation::Create {
+                        stackbox_id: "gpu-box".into(),
+                        generation: generation.clone(),
+                        plan,
+                        exposure: Exposure {
+                            host: "target.example".into(),
+                            bind: "0.0.0.0".parse().unwrap(),
+                            port_base: 15100,
+                        },
+                        share: None,
+                        source: None,
+                    },
+                ),
+                silent.clone(),
+            )
+            .await
+            .unwrap();
+        agent
+            .execute(
+                request(
+                    &owner,
+                    Operation::Settle {
+                        stackbox_id: "gpu-box".into(),
+                        generation,
+                        rebind: None,
+                    },
+                ),
+                silent,
+            )
+            .await
+            .unwrap();
+        let recorded = backend.settled_gpu.lock().unwrap().clone();
+        assert_eq!(
+            recorded,
+            vec![(
+                Some(gpu),
+                vec![
+                    "stackbox-compute-1".to_owned(),
+                    "stackbox-compute-2".to_owned(),
+                ]
+            )]
+        );
     }
 }

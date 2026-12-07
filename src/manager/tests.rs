@@ -34,6 +34,8 @@ pub(crate) struct Fake {
     pub(crate) snapshots: Mutex<BTreeMap<String, BTreeMap<String, String>>>,
     /// `(from, to)` of each settle call.
     settled: Mutex<Vec<Option<(Exposure, Exposure)>>>,
+    /// `(gpu, compute_hosts)` forwarded to each settle call.
+    pub(crate) settled_gpu: Mutex<Vec<(Option<crate::model::GpuConfig>, Vec<String>)>>,
     deploys: AtomicUsize,
     max_deploys: AtomicUsize,
     /// Deploys started, finished or not.
@@ -491,6 +493,8 @@ impl Backend for Fake {
         _: String,
         rebind: Option<(Exposure, Exposure)>,
         _: Vec<String>,
+        gpu: Option<crate::model::GpuConfig>,
+        compute_hosts: Vec<String>,
         sink: EventSink,
     ) -> BoxFuture<'_, Result<()>> {
         Box::pin(async move {
@@ -499,6 +503,7 @@ impl Backend for Fake {
             }
             sink(DeployEvent::Output("services answer".into()))?;
             self.settled.lock().unwrap().push(rebind);
+            self.settled_gpu.lock().unwrap().push((gpu, compute_hosts));
             Ok(())
         })
     }

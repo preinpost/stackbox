@@ -618,6 +618,15 @@ impl Plan {
             .first()
             .is_some_and(|spec| spec.role == crate::stackbox::Role::Control)
     }
+    /// The hostnames of the plan's compute VMs, as Nova names them: empty for an all-in-one
+    /// stackbox and for a control VM no compute has joined yet; an expansion adds its node.
+    pub fn compute_hosts(&self) -> Vec<String> {
+        self.nodes
+            .iter()
+            .filter(|spec| spec.role == crate::stackbox::Role::Compute)
+            .map(|spec| spec.hostname())
+            .collect()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]

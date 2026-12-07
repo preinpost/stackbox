@@ -233,6 +233,20 @@ curl -sS http://127.0.0.1:10010/api/v1/releases/stackboxes \
   `PUT /traits/<name>`으로 등록합니다(이미 있으면 그대로입니다). 이어서 flavor `stackbox.vgpu`를
   `resources:<RC>=1`과 trait `=required`로 맞춥니다. compute를 추가하면 그 compute의
   provider만 같은 방식으로 광고합니다.
+- `simulated`의 `nova.pci_devices` 시드: 광고 직후 control VM이 MariaDB `nova.pci_devices`에
+  compute마다 가짜 장치(`0..devices`)의 NVIDIA 물리 함수 행을 넣습니다(`type-PF`, `10de:20b0`,
+  주소 `0000:{84+i:02x}:00.0`, 상태 `available`). 최초 deploy·redeploy, compute 추가, 복원(settle)
+  때마다 `INSERT ... ON DUPLICATE KEY UPDATE`로 멱등하게 실행하므로 다시 돌려도 행이 늘지 않고,
+  인스턴스에 할당된 행의 상태는 덮어쓰지 않습니다. `nova-compute`는 재시작하면 기존 행을 soft-delete
+  하는데, 그러면 유니크 키가 비므로 다음 실행이 새 활성 행을 넣습니다. 비밀번호는 `MYSQL_PWD` 환경
+  변수로만 전달하며 명령줄과 로그에 나오지 않습니다.
+- `simulated`의 compute VM(`stackbox-compute-N`)에는 같은 시점에 control VM에서 root SSH로
+  `/usr/bin/nvidia-smi`와 정적 메타데이터 `/etc/stackbox-gpu/meta.json`을 설치합니다(compute VM에는
+  인스턴스 메타데이터 서비스가 없으며, compute VM에 SSH로 접속할 수 없으면 해당 단계는 실패합니다).
+  실제 NVIDIA 장치(`/dev/nvidia0`, 드라이버, `lspci`의 `10de:`)가 있으면 설치하지 않습니다.
+- `nvidia-smi -q -x`의 `<pci>`에는 `<pci_bus_id>`(`00000000:84:00.0`부터), `<pci_device>`,
+  `<pci_domain>`, `<pci_device_id>`(`0x20B010DE`), `<pci_sub_system_id>`가 들어 있어 위 PCI 행과
+  맞습니다.
 - `mtty`: control VM의 `/etc/kolla/config/nova/nova-compute.conf`에 아래 절을 덧붙입니다(모든 stackbox가
   이 파일의 `[DEFAULT]` 절을 씁니다). 이 파일과 같은 배포에서, 2026.1 이하 릴리스에는 아래의 백포트 파일도 compute마다 만들어 둡니다. 둘은 함께
   들어가야 합니다. `enabled_mdev_types`만 있고 백포트가 없으면 nova-compute는
