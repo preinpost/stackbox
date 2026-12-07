@@ -1,8 +1,11 @@
 # stackbox coordinator and web portal, packaged as one container.
 #
-# Quick start:
+# Quick start (build from this repository):
 #   docker compose up -d --build
 #   open http://127.0.0.1:10020
+#
+# Or run a published GHCR image without building (currently linux/amd64):
+#   STACKBOX_IMAGE=ghcr.io/preinpost/stackbox:latest docker compose up -d --no-build
 #
 # Set STACKBOX_API_TOKEN to a random secret before using the service for anything real.
 # Without it, the API accepts requests without authentication.
@@ -12,31 +15,44 @@
 #   1. Set STACKBOX_API_TOKEN as above.
 #   2. Set PORTAL_ALLOWED_HOSTS to the host name clients use, e.g. stackbox.example.com.
 #      Loopback names are always accepted.
-#   3. Change the port binding below from 127.0.0.1 to 0.0.0.0 (or another address you choose).
+#   3. Set STACKBOX_BIND=0.0.0.0 (or a specific interface address).
 #
-# Private relay (hosts reach the coordinator directly over TLS): uncomment the 10011 port below and
-#   set STACKBOX_RELAY_TLS=private and STACKBOX_RELAY_BIND=0.0.0.0:10011 in `environment`.
-#   See README.md.
+# Inter-host relay (for stackboxes spanning multiple hosts):
+#   - Cloudflare Quick Tunnel can be enabled from the portal UI (Hosts -> Inter-host relay)
+#     without exposing extra ports.
+#   - Private TLS relay (hosts reach the coordinator directly over TLS): uncomment the 10011
+#     port below and set STACKBOX_RELAY_URL (e.g. https://<coordinator-ip>:10011),
+#     STACKBOX_RELAY_TLS=private, and STACKBOX_RELAY_BIND=0.0.0.0:10011 in `environment`
+#     (or configure it in the portal UI once port 10011 is published).
+#   - External TLS reverse proxy: publish 10012 (loopback or internal network) and set
+#     STACKBOX_RELAY_URL=https://relay.example.com, STACKBOX_RELAY_TLS=proxy,
+#     STACKBOX_RELAY_BIND=0.0.0.0:10012.
+#   See README.md for details.
 #
-# STACKBOX_PORT changes the host port (default 10020).
+# STACKBOX_BIND / STACKBOX_PORT change the host address and port (default 127.0.0.1:10020).
 
 services:
   stackbox:
     build: .
-    image: stackbox:local
+    image: ${STACKBOX_IMAGE:-stackbox:local}
     restart: unless-stopped
     stop_grace_period: 30s
     ports:
-      # Loopback only by default, so the unauthenticated API is not exposed to the network.
-      - "127.0.0.1:${STACKBOX_PORT:-10020}:10020"
-      # - "10011:10011"   # private relay, see the comment above
+      # Loopback only by default, so an unauthenticated API is not exposed to the network.
+      - "${STACKBOX_BIND:-127.0.0.1}:${STACKBOX_PORT:-10020}:10020"
+      # - "10011:10011"   # private inter-host relay (TLS)
+      # - "127.0.0.1:10012:10012"   # proxy inter-host relay (behind external TLS reverse proxy)
     volumes:
-      - stackbox-data:/data   # state.json and other stackbox state (STACKBOX_STATE_DIR=/data)
+      - stackbox-data:/data   # state.json, credentials.key, relay-tls CA, cached agents/kernels
     environment:
       # Bearer token for the API; the portal proxy adds it. Empty means no authentication.
       STACKBOX_API_TOKEN: ${STACKBOX_API_TOKEN:-}
       # Extra Host names the portal accepts, comma-separated (loopback names are always accepted).
       PORTAL_ALLOWED_HOSTS: ${PORTAL_ALLOWED_HOSTS:-}
+      # Optional initial inter-host relay settings (only used when state.json has no relay config yet).
+      # STACKBOX_RELAY_URL: https://192.168.1.10:10011
+      # STACKBOX_RELAY_TLS: private
+      # STACKBOX_RELAY_BIND: 0.0.0.0:10011
 
 volumes:
   stackbox-data:
