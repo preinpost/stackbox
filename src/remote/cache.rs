@@ -427,6 +427,159 @@ pub async fn export(
     hashed
 }
 
+/// Export a single-VM or multi-node snapshot into transfer `transfer_id`'s staging file,
+/// packing a multi-node bundle tar on this host when `nodes` is non-empty. Emits
+/// `Frame::Transfer` progress frames and returns `(sha256, size_bytes)`.
+#[allow(clippy::too_many_arguments)]
+pub async fn export_bundle(
+    dir: &Path,
+    backend: &dyn Backend,
+    transfer_id: &str,
+    reference: &str,
+    nodes: &[(String, String)],
+    compute: Option<crate::model::ComputeSize>,
+    gpu: Option<crate::model::GpuConfig>,
+    emit: &Emitter,
+) -> Result<(String, u64)> {
+    use crate::model::{TransferPhase, TransferProgress};
+    if nodes.is_empty() {
+        let _ = emit(Frame::Transfer {
+            progress: TransferProgress {
+                phase: TransferPhase::Exporting,
+                node: None,
+                node_index: None,
+                node_total: None,
+                done_bytes: 0,
+                total_bytes: None,
+            },
+        });
+        return export(dir, backend, transfer_id, reference).await;
+    }
+    let (partial, done) = staging(dir, transfer_id)?;
+    let stage_dir = dir
+        .join("transfers")
+        .join(format!("{transfer_id}.bundle-export"));
+    let _ = std::fs::remove_file(&partial);
+    let _ = std::fs::remove_file(&done);
+    let _ = std::fs::remove_dir_all(&stage_dir);
+    std::fs::create_dir_all(&stage_dir)?;
+    let packed = async {
+        let mut entries = Vec::with_capacity(nodes.len());
+        let total_nodes = nodes.len() as u32;
+        for (idx, (node_name, node_ref)) in nodes.iter().enumerate() {
+            let _ = emit(Frame::Transfer {
+                progress: TransferProgress {
+                    phase: TransferPhase::Exporting,
+                    node: Some(node_name.clone()),
+                    node_index: Some(idx as u32 + 1),
+                    node_total: Some(total_nodes),
+                    done_bytes: 0,
+                    total_bytes: None,
+                },
+            });
+            let node_path = stage_dir.join(format!("{node_name}.msb"));
+            backend
+                .export_snapshot(node_ref.clone(), node_path.clone())
+                .await
+                .with_context(|| format!("export VM '{node_name}' of transfer {transfer_id}"))?;
+            entries.push((node_name.clone(), node_path));
+        }
+        let emit_pack = emit.clone();
+        let partial_out = partial.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::manager::bundle::pack_with_progress(
+                &partial_out,
+                &entries,
+                compute,
+                gpu,
+                |done_bytes, total_bytes| {
+                    let _ = emit_pack(Frame::Transfer {
+                        progress: TransferProgress {
+                            phase: TransferPhase::Packing,
+                            node: None,
+                            node_index: None,
+                            node_total: None,
+                            done_bytes,
+                            total_bytes: Some(total_bytes),
+                        },
+                    });
+                },
+            )
+        })
+        .await?
+    }
+    .await;
+    let _ = std::fs::remove_dir_all(&stage_dir);
+    let (sha256, size_bytes) = match packed {
+        Ok(result) => result,
+        Err(error) => {
+            let _ = std::fs::remove_file(&partial);
+            return Err(error);
+        }
+    };
+    std::fs::rename(&partial, &done)?;
+    Ok((sha256, size_bytes))
+}
+
+/// Upload a contiguous range of multipart parts from transfer `transfer_id`'s staging file
+/// directly to a bucket via presigned PUT URLs. Keeps the staging file until `discard` or
+/// `send` removes it.
+#[allow(clippy::too_many_arguments)]
+pub async fn upload_parts(
+    dir: &Path,
+    transfer_id: &str,
+    size_bytes: u64,
+    part_size: u64,
+    first_part: u32,
+    part_urls: &[String],
+    ca_pem: Option<&str>,
+    emit: &Emitter,
+) -> Result<Vec<(u32, String)>> {
+    use crate::model::{TransferPhase, TransferProgress};
+    let (_, done) = staging(dir, transfer_id)?;
+    ensure!(
+        done.is_file(),
+        "transfer {transfer_id} has no exported archive on this host"
+    );
+    let urls: Vec<reqwest::Url> = part_urls
+        .iter()
+        .map(|u| reqwest::Url::parse(u).map_err(|_| anyhow!("invalid presigned part URL")))
+        .collect::<Result<_>>()?;
+    crate::s3::client::upload_presigned_parts(
+        &done,
+        size_bytes,
+        part_size,
+        first_part,
+        &urls,
+        ca_pem,
+        |done_bytes, total_bytes| {
+            let _ = emit(Frame::Transfer {
+                progress: TransferProgress {
+                    phase: TransferPhase::Uploading,
+                    node: None,
+                    node_index: None,
+                    node_total: None,
+                    done_bytes,
+                    total_bytes: Some(total_bytes),
+                },
+            });
+        },
+    )
+    .await
+}
+
+/// Remove transfer `transfer_id`'s staging files if still present.
+pub fn discard(dir: &Path, transfer_id: &str) -> Result<()> {
+    let (partial, done) = staging(dir, transfer_id)?;
+    let stage_dir = dir
+        .join("transfers")
+        .join(format!("{transfer_id}.bundle-export"));
+    let _ = std::fs::remove_file(&partial);
+    let _ = std::fs::remove_file(&done);
+    let _ = std::fs::remove_dir_all(&stage_dir);
+    Ok(())
+}
+
 /// Stream transfer `transfer_id`'s exported archive as `Frame::Terminal` output, then
 /// delete it whether or not it all went out.
 pub async fn send(dir: &Path, transfer_id: &str, emit: &Emitter) -> Result<()> {

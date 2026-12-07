@@ -55,7 +55,14 @@ export function SnapshotsPage() {
       <PageHeading
         eyebrow="FROZEN ENVIRONMENTS"
         title="Snapshots"
-        description="설치가 끝난 stackbox를 얼려두고, 같은 환경을 다시 설치하지 않고 새 stackbox로 불러오세요. S3 버킷으로 올려 다른 호스트로 옮길 수도 있습니다."
+        description={
+          <>
+            설치가 끝난 stackbox를 얼려두고, 같은 환경을 다시 설치하지 않고 새
+            stackbox로 불러오세요.
+            <br />
+            S3 버킷으로 올려 다른 호스트로 옮길 수도 있습니다.
+          </>
+        }
         actions={
           <div className="flex items-center gap-2">
             <CreateFromBucketDialog triggerVariant="primary" />
@@ -134,8 +141,11 @@ export function transferSpeed(samples: TransferSample[]): number | null {
 /** Progress of an export to, or import from, a bucket. */
 export function TransferProgress({ snapshot }: { snapshot: Snapshot }) {
   const transfer = snapshot.transfer;
+  const phase = transfer?.phase ?? null;
+  const node = transfer?.node ?? null;
+  const direct = transfer?.direct ?? false;
   const transferKey = transfer
-    ? `${snapshot.status}:${transfer.bucket}:${transfer.key}`
+    ? `${snapshot.status}:${transfer.bucket}:${transfer.key}:${phase ?? ""}:${node ?? ""}:${direct ? "direct" : "relay"}`
     : "";
   const doneBytes = transfer?.done_bytes ?? 0;
   const totalBytes = transfer?.total_bytes ?? null;
@@ -180,8 +190,11 @@ export function TransferProgress({ snapshot }: { snapshot: Snapshot }) {
   const exporting = snapshot.status === "exporting";
   const total = transfer.total_bytes;
   const percent = total ? Math.floor((transfer.done_bytes / total) * 100) : 0;
-  // No byte count yet, or the bytes are in and the host is still registering them.
-  const waiting = total == null || (transfer.done_bytes >= total && !exporting);
+  const nodeSuffix = transfer.node
+    ? transfer.node_index != null && transfer.node_total != null
+      ? ` · ${transfer.node} (${transfer.node_index}/${transfer.node_total})`
+      : ` · ${transfer.node}`
+    : "";
   const speed =
     tracker.id === transferKey ? transferSpeed(tracker.samples) : null;
   const remainingBytes = total != null ? Math.max(0, total - transfer.done_bytes) : 0;
@@ -196,14 +209,57 @@ export function TransferProgress({ snapshot }: { snapshot: Snapshot }) {
   ]
     .filter(Boolean)
     .join(" · ");
-  const label =
-    total == null
-      ? exporting
-        ? "디스크를 아카이브로 묶는 중"
-        : "S3에 연결하는 중"
-      : transfer.done_bytes >= total && !exporting
-        ? "내려받음 · 스냅샷 등록 중"
+
+  let label: string;
+  let waiting: boolean;
+  let progressLabel: string;
+  if (phase === "exporting") {
+    label = `스냅샷 압축 중${nodeSuffix}`;
+    waiting = true;
+    progressLabel = "스냅샷 압축";
+  } else if (phase === "packing") {
+    label =
+      total == null
+        ? "아카이브 묶는 중"
+        : `아카이브 묶는 중 · ${percent}% (${stats})`;
+    waiting = total == null;
+    progressLabel = `아카이브 묶기 ${percent}%`;
+  } else if (phase === "streaming") {
+    label =
+      total == null
+        ? `호스트에서 가져오는 중${nodeSuffix}`
+        : `호스트에서 가져오는 중${nodeSuffix} · ${percent}% (${stats})`;
+    waiting = total == null;
+    progressLabel = `호스트에서 가져오기 ${percent}%`;
+  } else if (phase === "uploading") {
+    const title = direct ? "호스트에서 S3로 직접 올리는 중" : "S3에 올리는 중";
+    label = total == null ? title : `${title} · ${percent}% (${stats})`;
+    waiting = total == null;
+    progressLabel = `${direct ? "S3 직접 업로드" : "S3 업로드"} ${percent}%`;
+  } else if (
+    phase === "importing" ||
+    (total != null && transfer.done_bytes >= total && !exporting)
+  ) {
+    label = "내려받음 · 스냅샷 등록 중";
+    waiting = true;
+    progressLabel = `S3 다운로드 ${percent}%`;
+  } else if (phase === "downloading") {
+    label =
+      total == null
+        ? "S3에 연결하는 중"
+        : `S3에서 내려받는 중 · ${percent}% (${stats})`;
+    waiting = total == null;
+    progressLabel = `S3 다운로드 ${percent}%`;
+  } else {
+    waiting = total == null || (transfer.done_bytes >= total && !exporting);
+    label =
+      total == null
+        ? exporting
+          ? "디스크를 아카이브로 묶는 중"
+          : "S3에 연결하는 중"
         : `${exporting ? "S3에 올리는 중" : "S3에서 내려받는 중"} · ${percent}% (${stats})`;
+    progressLabel = `${exporting ? "S3 업로드" : "S3 다운로드"} ${percent}%`;
+  }
   return (
     <div className="snap-progress">
       <span className="cap">
@@ -224,7 +280,7 @@ export function TransferProgress({ snapshot }: { snapshot: Snapshot }) {
           aria-valuenow={percent}
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-label={`${exporting ? "S3 업로드" : "S3 다운로드"} ${percent}%`}
+          aria-label={progressLabel}
         >
           <i style={{ width: `${percent}%` }} />
         </span>

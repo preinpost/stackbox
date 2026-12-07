@@ -45,6 +45,25 @@ fn say(sink: &Option<EventSink>, message: String) {
     }
 }
 
+fn emit_transfer(
+    sink: &Option<EventSink>,
+    phase: crate::model::TransferPhase,
+    node: Option<(&str, u32, u32)>,
+    done_bytes: u64,
+    total_bytes: Option<u64>,
+) {
+    if let Some(sink) = sink {
+        let _ = sink(DeployEvent::Transfer(crate::model::TransferProgress {
+            phase,
+            node: node.map(|(name, _, _)| name.to_owned()),
+            node_index: node.map(|(_, idx, _)| idx),
+            node_total: node.map(|(_, _, total)| total),
+            done_bytes,
+            total_bytes,
+        }));
+    }
+}
+
 /// The registered host that keeps a snapshot's original: the remote host it was frozen on,
 /// or the local host. `None` while that host is not registered.
 pub(super) fn origin_host(state: &State, snapshot: &SnapshotRecord) -> Option<String> {
@@ -398,7 +417,7 @@ impl StackboxManager {
         sink: &Option<EventSink>,
     ) -> Result<()> {
         if snapshot.nodes.is_empty() {
-            return self.export_one(snapshot, reference, path, sink).await;
+            return self.export_one(snapshot, reference, path, None, sink).await;
         }
         let stage_dir = self
             .state_dir()
@@ -408,20 +427,37 @@ impl StackboxManager {
         std::fs::create_dir_all(&stage_dir)?;
         let packed = async {
             let mut entries = Vec::with_capacity(snapshot.nodes.len());
-            for node in &snapshot.nodes {
+            let total_nodes = snapshot.nodes.len() as u32;
+            for (idx, node) in snapshot.nodes.iter().enumerate() {
                 let node_path = stage_dir.join(format!("{}.msb", node.node));
-                self.export_one(snapshot, node.reference.clone(), &node_path, sink)
-                    .await
-                    .with_context(|| {
-                        format!("export VM '{}' of snapshot {}", node.node, snapshot.id)
-                    })?;
+                self.export_one(
+                    snapshot,
+                    node.reference.clone(),
+                    &node_path,
+                    Some((node.node.as_str(), idx as u32 + 1, total_nodes)),
+                    sink,
+                )
+                .await
+                .with_context(|| {
+                    format!("export VM '{}' of snapshot {}", node.node, snapshot.id)
+                })?;
                 entries.push((node.node.clone(), node_path));
             }
             let output = path.to_owned();
             let compute = snapshot.plan.compute;
             let gpu = snapshot.plan.gpu.clone();
+            let pack_sink = sink.clone();
             tokio::task::spawn_blocking(move || {
-                super::bundle::pack(&output, &entries, compute, gpu)
+                super::bundle::pack_with_progress(&output, &entries, compute, gpu, |done, total| {
+                    emit_transfer(
+                        &pack_sink,
+                        crate::model::TransferPhase::Packing,
+                        None,
+                        done,
+                        Some(total),
+                    );
+                })
+                .map(|_| ())
             })
             .await??;
             Ok::<_, anyhow::Error>(())
@@ -439,6 +475,7 @@ impl StackboxManager {
         snapshot: &SnapshotRecord,
         reference: String,
         path: &Path,
+        node_meta: Option<(&str, u32, u32)>,
         sink: &Option<EventSink>,
     ) -> Result<()> {
         let host_id = self
@@ -447,6 +484,13 @@ impl StackboxManager {
         say(
             sink,
             format!("exporting snapshot {} on host {host_id}\n", snapshot.id),
+        );
+        emit_transfer(
+            sink,
+            crate::model::TransferPhase::Exporting,
+            node_meta,
+            0,
+            None,
         );
         let agent = self.host_agent(&host_id)?;
         if snapshot.host_id.is_none() {
@@ -465,9 +509,28 @@ impl StackboxManager {
                 size_bytes / (1024 * 1024)
             ),
         );
+        emit_transfer(
+            sink,
+            crate::model::TransferPhase::Streaming,
+            node_meta,
+            0,
+            Some(size_bytes),
+        );
         let mut reported = 0;
+        let mut transfer_reported = 0;
+        const TRANSFER_STEP: u64 = 16 * 1024 * 1024;
         agent
             .receive_archive(transfer_id, path.to_owned(), exported, |received| {
+                if received >= transfer_reported + TRANSFER_STEP || received == size_bytes {
+                    transfer_reported = received;
+                    emit_transfer(
+                        sink,
+                        crate::model::TransferPhase::Streaming,
+                        node_meta,
+                        received,
+                        Some(size_bytes),
+                    );
+                }
                 if received >= reported + REPORT_EVERY {
                     reported = received;
                     say(
@@ -485,7 +548,7 @@ impl StackboxManager {
     }
 
     /// The host's agent for operations that belong to no stackbox.
-    fn host_agent(&self, host_id: &str) -> Result<crate::remote::backend::AgentBackend> {
+    pub(super) fn host_agent(&self, host_id: &str) -> Result<crate::remote::backend::AgentBackend> {
         let digest = self.read(|state| {
             state
                 .hosts

@@ -17,6 +17,8 @@ pub struct FakeS3 {
     pub uploads: Mutex<BTreeMap<String, BTreeMap<u32, Vec<u8>>>>,
     /// Fail every part upload with this status.
     pub fail_parts: Mutex<Option<StatusCode>>,
+    /// Fail only presigned part uploads (those carrying `X-Amz-Signature`) with this status.
+    pub fail_presigned_parts: Mutex<Option<StatusCode>>,
     /// Keys of whole objects written, in the order they appeared.
     pub writes: Mutex<Vec<String>>,
 }
@@ -111,6 +113,11 @@ impl FakeS3 {
             (Method::PUT, false) => match (query.get("partNumber"), query.get("uploadId")) {
                 (Some(number), Some(id)) => {
                     if let Some(status) = *self.fail_parts.lock().unwrap() {
+                        return status.into_response();
+                    }
+                    if query.contains_key("X-Amz-Signature")
+                        && let Some(status) = *self.fail_presigned_parts.lock().unwrap()
+                    {
                         return status.into_response();
                     }
                     let mut uploads = self.uploads.lock().unwrap();

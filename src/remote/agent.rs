@@ -1001,6 +1001,51 @@ impl Agent {
                         .await?;
                 return Ok(Reply::Archived { sha256, size_bytes });
             }
+            Operation::ExportBundleArchive {
+                transfer_id,
+                reference,
+                nodes,
+                compute,
+                gpu,
+            } => {
+                let (sha256, size_bytes) = super::cache::export_bundle(
+                    &self.dir,
+                    self.backend.as_ref(),
+                    transfer_id,
+                    reference,
+                    nodes,
+                    *compute,
+                    gpu.clone(),
+                    &emit,
+                )
+                .await?;
+                return Ok(Reply::Archived { sha256, size_bytes });
+            }
+            Operation::UploadArchiveParts {
+                transfer_id,
+                part_size,
+                first_part,
+                part_urls,
+                ca_pem,
+                size_bytes,
+            } => {
+                let parts = super::cache::upload_parts(
+                    &self.dir,
+                    transfer_id,
+                    *size_bytes,
+                    *part_size,
+                    *first_part,
+                    part_urls,
+                    ca_pem.as_deref(),
+                    &emit,
+                )
+                .await?;
+                return Ok(Reply::UploadedParts { parts });
+            }
+            Operation::DiscardArchive { transfer_id } => {
+                super::cache::discard(&self.dir, transfer_id)?;
+                return Ok(Reply::Done);
+            }
             Operation::ReceiveArchive { .. } => bail!("an archive needs an input stream"),
             Operation::SendArchive { .. } => bail!("an archive goes out as a stream"),
             _ => {}
@@ -1574,6 +1619,7 @@ fn progress(emit: Emitter) -> crate::kolla::EventSink {
                 index,
                 total,
             }) => Frame::Progress { step, index, total },
+            crate::kolla::DeployEvent::Transfer(progress) => Frame::Transfer { progress },
             crate::kolla::DeployEvent::Output(message) => Frame::Output { message },
         })
     })

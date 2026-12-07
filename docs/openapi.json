@@ -7,7 +7,7 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "0.1.21"
+    "version": "0.1.23"
   },
   "paths": {
     "/api/v1/agent-hosts": {
@@ -6334,14 +6334,53 @@
           "bucket": {
             "type": "string"
           },
+          "direct": {
+            "type": "boolean",
+            "description": "True when the remote host is uploading directly to the bucket with presigned URLs."
+          },
           "done_bytes": {
             "type": "integer",
             "format": "int64",
-            "description": "Bytes uploaded or downloaded so far.",
+            "description": "Bytes moved so far in the current phase.",
             "minimum": 0
           },
           "key": {
             "type": "string"
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "VM suffix being processed when exporting a multi-node snapshot (`control`, `compute-1`, ...)."
+          },
+          "node_index": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "1-based index of `node` within a multi-node export.",
+            "minimum": 0
+          },
+          "node_total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Total number of nodes in a multi-node export.",
+            "minimum": 0
+          },
+          "phase": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TransferPhase"
+              }
+            ]
           },
           "total_bytes": {
             "type": [
@@ -6349,7 +6388,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Archive size; `None` while an export is still writing the archive.",
+            "description": "Total bytes for the current phase; `None` while an export is still compressing a VM disk.",
             "minimum": 0
           }
         }
@@ -6744,6 +6783,18 @@
         "enum": [
           "control",
           "compute"
+        ]
+      },
+      "TransferPhase": {
+        "type": "string",
+        "description": "Stage of an in-progress snapshot export or import transfer.",
+        "enum": [
+          "exporting",
+          "packing",
+          "streaming",
+          "uploading",
+          "downloading",
+          "importing"
         ]
       },
       "TunnelStatus": {

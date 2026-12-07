@@ -1164,12 +1164,11 @@ async fn multi_node_snapshot_on_remote_host_exports_to_s3_and_imports_back() {
     assert_eq!(metadata.computes, 1);
     assert_eq!(metadata.role, None);
 
-    // Staging directories are cleaned up on both coordinator and agent.
-    assert_eq!(
-        std::fs::read_dir(dir.path().join("transfers"))
-            .unwrap()
-            .count(),
-        0
+    // Direct presigned upload sends the bundle straight from edge to S3, so the coordinator
+    // never stages an archive locally, and the agent cleans up its own staging directory.
+    assert!(
+        !dir.path().join("transfers").exists(),
+        "direct remote upload should not stage archive files on the coordinator"
     );
     assert_eq!(
         std::fs::read_dir(dir.path().join("edge-agent/transfers"))
@@ -1348,6 +1347,107 @@ async fn multi_node_snapshot_on_remote_host_exports_to_s3_and_imports_back() {
     done(&manager, &manager.delete("mn-direct").unwrap()).await;
     dialling2.abort();
     server2.abort();
+    drop(edge);
+    settle(&manager).await;
+}
+
+#[tokio::test]
+async fn remote_snapshot_direct_upload_falls_back_to_coordinator_when_presigned_upload_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let backend = Arc::new(Fake::default());
+    let manager = open_with(options(dir.path()), backend.clone()).await;
+    let edge = dial_in(&manager, dir.path()).await;
+    let s3 = Arc::new(crate::s3::fake::FakeS3::default());
+    *s3.fail_presigned_parts.lock().unwrap() = Some(axum::http::StatusCode::FORBIDDEN);
+    let endpoint = s3.start().await;
+    manager
+        .register_bucket(crate::s3::RegisterBucket {
+            id: "minio".into(),
+            endpoint: Some(endpoint),
+            region: None,
+            name: "stackbox".into(),
+            prefix: Some("snapshots".into()),
+            path_style: None,
+            ca_pem: None,
+            access_key_id: "admin".into(),
+            secret_access_key: Some("secret".into()),
+        })
+        .unwrap();
+
+    let mut create_req = request("fb-edge");
+    create_req.host_id = Some("edge".into());
+    create_req.components = vec!["keystone".into(), "nova".into()];
+    create_req.computes = 1;
+    let created = done(&manager, &manager.create(create_req).unwrap()).await;
+    assert_eq!(created.status, JobStatus::Succeeded, "{:?}", created.error);
+    let deployed = done(
+        &manager,
+        &manager.deploy("fb-edge", DeployRequest::default()).unwrap(),
+    )
+    .await;
+    assert_eq!(
+        deployed.status,
+        JobStatus::Succeeded,
+        "{:?}",
+        deployed.error
+    );
+
+    let freeze = manager
+        .freeze(
+            "fb-edge",
+            SnapshotRequest {
+                id: "fb-remote".into(),
+                note: None,
+                node: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(done(&manager, &freeze).await.status, JobStatus::Succeeded);
+
+    manager
+        .export_snapshot(
+            "fb-remote",
+            ExportRequest {
+                bucket: Some("minio".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let exported = manager.wait_snapshot("fb-remote").await.unwrap();
+    assert_eq!(exported.error, None);
+    let archive = exported.archive.unwrap();
+    assert_eq!(archive.key.as_deref(), Some("snapshots/fb-remote.msb"));
+    assert!(archive.sha256.is_some());
+    assert!(
+        s3.objects
+            .lock()
+            .unwrap()
+            .contains_key("snapshots/fb-remote.msb")
+    );
+    // Failed presigned multipart upload was aborted and left no dangling uploads.
+    assert!(s3.uploads.lock().unwrap().is_empty());
+    // Fallback streamed through coordinator's transfers dir, then cleaned up both sides.
+    assert_eq!(
+        std::fs::read_dir(dir.path().join("transfers"))
+            .unwrap()
+            .count(),
+        0
+    );
+    assert_eq!(
+        std::fs::read_dir(dir.path().join("edge-agent/transfers"))
+            .unwrap()
+            .count(),
+        0
+    );
+
+    // Legacy SnapshotTransfer records without phase/direct still deserialize cleanly.
+    let legacy: crate::model::SnapshotTransfer = serde_json::from_str(
+        r#"{"bucket":"minio","key":"snapshots/a.msb","done_bytes":10,"total_bytes":20}"#,
+    )
+    .unwrap();
+    assert_eq!(legacy.phase, None);
+    assert!(!legacy.direct);
+
     drop(edge);
     settle(&manager).await;
 }

@@ -22,6 +22,8 @@ pub enum DeployEvent {
     Step(String),
     /// A numbered step of a job whose steps are known up front, such as a freeze.
     Progress(StepProgress),
+    /// Byte/phase progress of a snapshot archive export, pack, stream, or upload.
+    Transfer(crate::model::TransferProgress),
     Output(String),
 }
 /// Step `index` (from 1) of `total`.

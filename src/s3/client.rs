@@ -226,6 +226,11 @@ impl Client {
         Ok(())
     }
 
+    /// Part size `upload` uses for an object of `size` bytes.
+    pub fn part_size_for(&self, size: u64) -> u64 {
+        part_size(size, self.min_part)
+    }
+
     pub async fn start_upload(&self, key: &str) -> Result<String> {
         let call = Call::new(Method::POST, Some(key)).query("uploads", "");
         let body = expect(self.send(call).await?, "start multipart upload")
@@ -248,7 +253,7 @@ impl Client {
         let mut file = tokio::fs::File::open(path).await?;
         let size = file.metadata().await?.len();
         let part = part_size(size, self.min_part);
-        let mut parts = String::new();
+        let mut parts = Vec::new();
         let mut sent = 0;
         progress(0, size);
         for number in 1..=size.div_ceil(part).max(1) {
@@ -267,17 +272,36 @@ impl Client {
                 .get(header::ETAG)
                 .and_then(|v| v.to_str().ok())
                 .with_context(|| format!("part {number} response has no ETag"))?;
-            parts.push_str(&format!(
+            parts.push((number as u32, etag.to_owned()));
+            sent += length;
+            progress(sent, size);
+        }
+        self.complete_upload(key, upload_id, &parts).await?;
+        Ok(Transferred {
+            size,
+            sha256: hex(&hash.finalize()),
+        })
+    }
+
+    /// Finish a multipart upload whose parts were uploaded with `Client::upload` or presigned URLs.
+    pub async fn complete_upload(
+        &self,
+        key: &str,
+        upload_id: &str,
+        parts: &[(u32, String)],
+    ) -> Result<()> {
+        ensure!(!parts.is_empty(), "multipart upload has no parts");
+        let mut xml = String::new();
+        for (number, etag) in parts {
+            xml.push_str(&format!(
                 "<Part><PartNumber>{number}</PartNumber><ETag>{}</ETag></Part>",
                 escape(etag)
             ));
-            sent += length;
-            progress(sent, size);
         }
         let call = Call::new(Method::POST, Some(key))
             .query("uploadId", upload_id)
             .body(Bytes::from(format!(
-                "<CompleteMultipartUpload>{parts}</CompleteMultipartUpload>"
+                "<CompleteMultipartUpload>{xml}</CompleteMultipartUpload>"
             )))
             .timeout(Some(Duration::from_secs(900)));
         let response = expect(self.send(call).await?, "complete multipart upload").await?;
@@ -287,10 +311,7 @@ impl Client {
         if body.contains("<Error>") {
             return Err(describe(status, &body, "complete multipart upload"));
         }
-        Ok(Transferred {
-            size,
-            sha256: hex(&hash.finalize()),
-        })
+        Ok(())
     }
 
     pub async fn abort_upload(&self, key: &str, upload_id: &str) -> Result<()> {
@@ -326,6 +347,39 @@ impl Client {
     /// A URL that lets whoever holds it read the object at `key` with a plain GET for
     /// `expires` seconds (at most a week), without the bucket's secret key.
     pub fn presign_get(&self, key: &str, expires: u64) -> Result<Url> {
+        self.presign("GET", key, &[], expires)
+    }
+
+    /// A URL that lets whoever holds it upload one part of an active multipart upload with a
+    /// plain PUT for `expires` seconds, without the bucket's secret key.
+    pub fn presign_upload_part(
+        &self,
+        key: &str,
+        upload_id: &str,
+        part_number: u32,
+        expires: u64,
+    ) -> Result<Url> {
+        ensure!(!upload_id.is_empty(), "multipart uploadId cannot be empty");
+        ensure!(
+            (1..=MAX_PARTS).contains(&u64::from(part_number)),
+            "multipart part number must be 1..={MAX_PARTS}"
+        );
+        let number = part_number.to_string();
+        self.presign(
+            "PUT",
+            key,
+            &[("partNumber", number.as_str()), ("uploadId", upload_id)],
+            expires,
+        )
+    }
+
+    fn presign(
+        &self,
+        method: &str,
+        key: &str,
+        extra: &[(&str, &str)],
+        expires: u64,
+    ) -> Result<Url> {
         ensure!(
             (1..=7 * 24 * 3600).contains(&expires),
             "a presigned URL lasts from 1 second to 7 days"
@@ -337,9 +391,10 @@ impl Client {
             None => url.host_str().unwrap_or_default().to_owned(),
         };
         let query = self.presigned_query(
-            "GET",
+            method,
             url.path(),
             &host,
+            extra,
             expires,
             &amz_date(SystemTime::now()),
         );
@@ -352,25 +407,30 @@ impl Client {
         method: &str,
         path: &str,
         host: &str,
+        extra: &[(&str, &str)],
         expires: u64,
         date: &str,
     ) -> String {
         let scope = format!("{}/{}/s3/aws4_request", &date[..8], self.region);
-        let mut query = [
-            ("X-Amz-Algorithm", "AWS4-HMAC-SHA256".to_owned()),
-            (
-                "X-Amz-Credential",
-                format!("{}/{scope}", self.access_key_id),
-            ),
-            ("X-Amz-Date", date.to_owned()),
-            ("X-Amz-Expires", expires.to_string()),
-            ("X-Amz-SignedHeaders", "host".to_owned()),
+        let credential = format!("{}/{scope}", self.access_key_id);
+        let expires = expires.to_string();
+        let mut pairs: Vec<(String, String)> = [
+            ("X-Amz-Algorithm", "AWS4-HMAC-SHA256"),
+            ("X-Amz-Credential", credential.as_str()),
+            ("X-Amz-Date", date),
+            ("X-Amz-Expires", expires.as_str()),
+            ("X-Amz-SignedHeaders", "host"),
         ]
-        .iter()
-        .map(|(name, value)| format!("{}={}", encode(name, false), encode(value, false)))
-        .collect::<Vec<_>>();
-        query.sort();
-        let query = query.join("&");
+        .into_iter()
+        .chain(extra.iter().copied())
+        .map(|(name, value)| (encode(name, false), encode(value, false)))
+        .collect();
+        pairs.sort();
+        let query = pairs
+            .into_iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join("&");
         let canonical = format!("{method}\n{path}\n{query}\nhost:{host}\n\nhost\nUNSIGNED-PAYLOAD");
         format!(
             "{query}&X-Amz-Signature={}",
@@ -497,6 +557,105 @@ impl Client {
         }
         hex(&hmac(&key, to_sign.as_bytes()))
     }
+}
+
+/// Upload a contiguous range of multipart parts (`first_part..first_part + part_urls.len()`)
+/// from `path` using presigned PUT URLs, without the bucket's secret key. `ca_pem` adds
+/// trusted certificates for a bucket behind a private CA, and `progress` receives
+/// `(done_bytes_overall, size)` after each uploaded part.
+pub async fn upload_presigned_parts(
+    path: &Path,
+    size: u64,
+    part_size: u64,
+    first_part: u32,
+    part_urls: &[Url],
+    ca_pem: Option<&str>,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<Vec<(u32, String)>> {
+    ensure!(part_size > 0, "part size must be positive");
+    ensure!(first_part >= 1, "part number must start at 1");
+    ensure!(!part_urls.is_empty(), "no presigned part URLs supplied");
+    for url in part_urls {
+        ensure!(
+            matches!(url.scheme(), "http" | "https"),
+            "archive URLs must be http or https"
+        );
+    }
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(120))
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some(pem) = ca_pem {
+        builder = builder.tls_certs_merge(certificates(pem)?);
+    }
+    let http = builder.build()?;
+    let mut file = tokio::fs::File::open(path).await?;
+    let actual_size = file.metadata().await?.len();
+    ensure!(
+        actual_size == size,
+        "staged archive size changed: expected {size} bytes, found {actual_size}"
+    );
+    let offset = u64::from(first_part - 1)
+        .checked_mul(part_size)
+        .context("multipart offset overflow")?;
+    ensure!(
+        (size == 0 && first_part == 1 && part_urls.len() == 1) || offset < size,
+        "multipart part {first_part} starts past archive end ({size} bytes)"
+    );
+    if offset > 0 {
+        file.seek(std::io::SeekFrom::Start(offset)).await?;
+    }
+    let mut sent = offset;
+    let mut uploaded = Vec::with_capacity(part_urls.len());
+    for (idx, url) in part_urls.iter().enumerate() {
+        let number = first_part
+            .checked_add(idx as u32)
+            .context("multipart part number overflow")?;
+        let remaining = size.saturating_sub(sent);
+        if size > 0 {
+            ensure!(
+                remaining > 0,
+                "presigned upload batch has extra URL past archive end"
+            );
+        }
+        let length = part_size.min(remaining);
+        let mut buf = vec![0u8; length as usize];
+        file.read_exact(&mut buf).await?;
+        let body = Bytes::from(buf);
+        let mut attempt = 0;
+        let response = loop {
+            attempt += 1;
+            let result = http
+                .put(url.clone())
+                .timeout(Duration::from_secs(1800))
+                .body(body.clone())
+                .send()
+                .await;
+            let transient = match &result {
+                Ok(response) => {
+                    response.status().is_server_error()
+                        || response.status() == StatusCode::TOO_MANY_REQUESTS
+                }
+                Err(error) => !error.is_builder(),
+            };
+            if !transient || attempt >= ATTEMPTS {
+                // The URL carries the signature; keep it out of errors.
+                break result
+                    .map_err(|error| anyhow!("upload part {number}: {}", error.without_url()))?;
+            }
+            tokio::time::sleep(Duration::from_secs(1 << attempt)).await;
+        };
+        let response = expect(response, &format!("upload part {number}")).await?;
+        let etag = response
+            .headers()
+            .get(header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .with_context(|| format!("part {number} response has no ETag"))?;
+        uploaded.push((number, etag.to_owned()));
+        sent += length;
+        progress(sent, size);
+    }
+    Ok(uploaded)
 }
 
 /// Read a presigned URL's object into `path`, like [`Client::download`]. `ca_pem` adds
@@ -897,6 +1056,7 @@ mod tests {
             "GET",
             "/test.txt",
             "examplebucket.s3.amazonaws.com",
+            &[],
             86400,
             "20130524T000000Z",
         );
@@ -908,6 +1068,90 @@ mod tests {
         assert_eq!(url.path(), "/examplebucket/dir/a%20b.msb");
         assert!(!url.as_str().contains("wJalrXUtnFEMI"));
         assert!(example(true).presign_get("a", 8 * 24 * 3600).is_err());
+
+        let part_url = example(true)
+            .presign_upload_part("dir/a b.msb", "upload+1/2", 2, 3600)
+            .unwrap();
+        assert_eq!(part_url.path(), "/examplebucket/dir/a%20b.msb");
+        let query = part_url.query().unwrap();
+        assert!(query.contains("partNumber=2"));
+        assert!(query.contains("uploadId=upload%2B1%2F2"));
+        assert!(query.contains("X-Amz-Signature="));
+        assert!(!part_url.as_str().contains("wJalrXUtnFEMI"));
+        assert!(example(true).presign_upload_part("a", "", 1, 3600).is_err());
+        assert!(
+            example(true)
+                .presign_upload_part("a", "u", 0, 3600)
+                .is_err()
+        );
+        assert!(
+            example(true)
+                .presign_upload_part("a", "u", 1, 8 * 24 * 3600)
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn presigned_multipart_upload_round_trips_in_batches_and_redacts_errors() {
+        let fake = std::sync::Arc::new(super::super::fake::FakeS3::default());
+        let mut bucket = example(true).bucket_for_test();
+        bucket.endpoint = Some(fake.start().await);
+        let client = Client::new(&bucket, "secret").unwrap().with_min_part(MIB);
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.msb");
+        let data: Vec<u8> = (0..(5 * MIB / 2) as u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&source, &data).unwrap();
+        let size = data.len() as u64;
+        let part_size = client.part_size_for(size);
+        let key = "dir/presigned.msb";
+        let upload_id = client.start_upload(key).await.unwrap();
+
+        let batch1 = vec![
+            client
+                .presign_upload_part(key, &upload_id, 1, 3600)
+                .unwrap(),
+            client
+                .presign_upload_part(key, &upload_id, 2, 3600)
+                .unwrap(),
+        ];
+        let batch2 = vec![
+            client
+                .presign_upload_part(key, &upload_id, 3, 3600)
+                .unwrap(),
+        ];
+        let mut reports = Vec::new();
+        let mut etags =
+            upload_presigned_parts(&source, size, part_size, 1, &batch1, None, |done, total| {
+                reports.push((done, total))
+            })
+            .await
+            .unwrap();
+        etags.extend(
+            upload_presigned_parts(&source, size, part_size, 3, &batch2, None, |done, total| {
+                reports.push((done, total))
+            })
+            .await
+            .unwrap(),
+        );
+        assert_eq!(reports, [(MIB, size), (2 * MIB, size), (size, size)]);
+        client
+            .complete_upload(key, &upload_id, &etags)
+            .await
+            .unwrap();
+        assert_eq!(fake.objects.lock().unwrap()[key], data);
+
+        // Connection errors must not leak the presigned signature.
+        let bad_url = Url::parse(
+            "http://127.0.0.1:1/b/k?X-Amz-Signature=deadbeefsecret&partNumber=1&uploadId=u",
+        )
+        .unwrap();
+        let err = upload_presigned_parts(&source, size, part_size, 1, &[bad_url], None, |_, _| {})
+            .await
+            .unwrap_err();
+        assert!(
+            !format!("{err:#}").contains("deadbeefsecret"),
+            "presigned signature leaked into error: {err:#}"
+        );
     }
 
     #[test]
