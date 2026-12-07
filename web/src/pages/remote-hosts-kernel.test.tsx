@@ -201,7 +201,7 @@ test("a host with vfio-pci devices shows the PCI badge, checklist and device sta
   expect(await screen.findByText("PCI passthrough")).toBeTruthy();
   expect(screen.getByText("PCI")).toBeTruthy();
   expect(screen.getByText("msb 0.8.1")).toBeTruthy();
-  expect(screen.getByText("PCI 패스스루 장치")).toBeTruthy();
+  await userEvent.setup().click(screen.getByRole("button", { name: /PCI 패스스루 장치/ }));
   expect(screen.getByText("0000:04:00.3")).toBeTruthy();
   expect(screen.getByText("1b21:2142")).toBeTruthy();
   expect(screen.getByText("IOMMU 그룹 17")).toBeTruthy();
@@ -226,6 +226,7 @@ test("a host without PCI support or devices says why passthrough is not ready", 
   expect(await screen.findByText("PCI passthrough")).toBeTruthy();
   expect(screen.getByText("msb --pci/--iommu 미지원")).toBeTruthy();
   expect(screen.queryByText("PCI")).toBeNull();
+  await userEvent.setup().click(screen.getByRole("button", { name: /PCI 패스스루 장치/ }));
   expect(document.body.textContent).toContain(
     "호스트에 vfio-pci로 바인딩된 PCI 장치가 없습니다.",
   );

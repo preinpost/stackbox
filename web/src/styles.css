@@ -3886,6 +3886,33 @@ html[data-theme="dark"] .phase-current .phase-marker {
   padding: 0 10px;
   font-size: var(--fs-xs);
 }
+.remote-pci-section-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0 0 0 -4px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--r-sm, 6px);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.remote-pci-section-toggle:hover {
+  color: var(--accent-ink);
+}
+.remote-pci-section-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.remote-pci-summary {
+  color: var(--ink-3, var(--ink-2));
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  white-space: nowrap;
+}
 .remote-pci-head-actions {
   display: flex;
   flex-wrap: wrap;

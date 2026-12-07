@@ -360,6 +360,7 @@ export function PciCandidates({
   const helperVersion = host.inspection?.pci_bind_helper_version;
   const outdated = !helper && helperVersion != null;
   const [helperOpen, setHelperOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [protectedOpen, setProtectedOpen] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>();
   const [error, setError] = useState<unknown>();
@@ -401,10 +402,37 @@ export function PciCandidates({
     />
   );
   const device = confirm?.device;
+  const vfioCount = candidates.filter((d) => d.driver === "vfio-pci").length;
+  const bindableCount = candidates.filter(
+    (d) => d.driver !== "vfio-pci" && d.bindable === true,
+  ).length;
+  const summary =
+    [
+      vfioCount > 0 && `vfio-pci ${vfioCount}개`,
+      bindableCount > 0 && `바인딩 가능 ${bindableCount}개`,
+    ]
+      .filter(Boolean)
+      .join(" · ") || (rest.length ? `보호 ${rest.length}개` : "0개");
   return (
     <section className="remote-pci" aria-label="PCI 패스스루 장치">
       <div className="remote-pci-head">
-        <h4 className="remote-pci-title">PCI 패스스루 장치</h4>
+        <h4 className="remote-pci-title">
+          <button
+            type="button"
+            className="remote-pci-section-toggle"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            <ChevronDown
+              size={15}
+              className={
+                expanded ? "remote-pci-chevron open" : "remote-pci-chevron"
+              }
+            />
+            <span>PCI 패스스루 장치</span>
+            <span className="remote-pci-summary">{summary}</span>
+          </button>
+        </h4>
         {helper ? (
           <div className="remote-pci-head-actions">
             <span className="remote-pci-ready">
@@ -451,14 +479,14 @@ export function PciCandidates({
           outdatedVersion={outdated ? (helperVersion ?? undefined) : undefined}
         />
       )}
-      {primary.length ? (
+      {expanded && (primary.length ? (
         <ul className="remote-pci-list">{primary.map(renderRow)}</ul>
       ) : (
         <p className="field-hint">
           바인딩 가능하거나 <code>vfio-pci</code>에 바인딩된 장치가 없습니다.
         </p>
-      )}
-      {rest.length > 0 && (
+      ))}
+      {expanded && rest.length > 0 && (
         <>
           <button
             type="button"

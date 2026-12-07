@@ -11,6 +11,7 @@ import {
   Fingerprint,
   KeyRound,
   LoaderCircle,
+  ChevronDown,
   Monitor,
   Plus,
   RadioTower,
@@ -811,10 +812,31 @@ function pciDeviceState(device: HostPciDevice) {
 }
 
 function PciDevices({ devices }: { devices: HostPciDevice[] }) {
+  const [expanded, setExpanded] = useState(false);
   return (
     <section className="remote-pci" aria-label="PCI 패스스루 장치">
-      <h4 className="remote-pci-title">PCI 패스스루 장치</h4>
-      {devices.length ? (
+      <div className="remote-pci-head">
+        <h4 className="remote-pci-title">
+          <button
+            type="button"
+            className="remote-pci-section-toggle"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            <ChevronDown
+              size={15}
+              className={
+                expanded ? "remote-pci-chevron open" : "remote-pci-chevron"
+              }
+            />
+            <span>PCI 패스스루 장치</span>
+            <span className="remote-pci-summary">
+              {devices.length ? `vfio-pci ${devices.length}개` : "0개"}
+            </span>
+          </button>
+        </h4>
+      </div>
+      {expanded && (devices.length ? (
         <ul className="remote-pci-list">
           {devices.map((device) => {
             const state = pciDeviceState(device);
@@ -840,7 +862,7 @@ function PciDevices({ devices }: { devices: HostPciDevice[] }) {
         <p className="field-hint">
           호스트에 <code>vfio-pci</code>로 바인딩된 PCI 장치가 없습니다.
         </p>
-      )}
+      ))}
     </section>
   );
 }
