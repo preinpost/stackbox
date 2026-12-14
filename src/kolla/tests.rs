@@ -1771,11 +1771,11 @@ fn the_compute_wait_reports_the_last_openstack_error() {
         r#"#!/bin/bash
 case "$*" in
   *"compute service list"*)
-[ "$FAKE_FAIL" = compute ] && { echo "Missing value auth-url required" >&2; exit 1; }
-echo up ;;
+    [ "$FAKE_FAIL" = compute ] && { echo "Missing value auth-url required" >&2; exit 1; }
+    echo up ;;
   *"network agent list"*)
-[ "$FAKE_FAIL" = network ] && { echo "Unable to establish connection to https://keystone:5000" >&2; exit 1; }
-echo "Open vSwitch True" ;;
+    [ "$FAKE_FAIL" = network ] && { echo "Unable to establish connection to https://keystone:5000" >&2; exit 1; }
+    echo "Open vSwitch True" ;;
   *) echo "unexpected: $*" >&2; exit 2 ;;
 esac
 "#,
@@ -2677,17 +2677,17 @@ fn remote_template_init_script_keeps_control_ssh_key_when_docker_fails_and_is_id
         r#"#!/bin/bash
 case "$1" in
   ps)
-echo "nova_compute"
-;;
+    echo "nova_compute"
+    ;;
   inspect)
-echo "source-compute"
-;;
+    echo "source-compute"
+    ;;
   rm)
-if [ "${FAKE_DOCKER_FAIL:-0}" = "1" ]; then
-  echo "docker rm failed" >&2
-  exit 1
-fi
-;;
+    if [ "${FAKE_DOCKER_FAIL:-0}" = "1" ]; then
+      echo "docker rm failed" >&2
+      exit 1
+    fi
+    ;;
 esac
 exit 0
 "#,
