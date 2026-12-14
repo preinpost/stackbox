@@ -10572,3 +10572,48 @@ async fn remote_compute_freeze_failure_and_lost_response_recover_and_keep_group_
 
     pump.abort();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_third_concurrent_ssh_discovery_request_gets_429() {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = open_with(options(dir.path()), Arc::new(Fake::default())).await;
+    let app = api::router(manager, Some("test-token".into()));
+    // A listener that accepts and never answers keeps each discovery permit held.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let held = tokio::spawn(async move {
+        let mut sockets = Vec::new();
+        for _ in 0..2 {
+            sockets.push(listener.accept().await.unwrap().0);
+        }
+        std::future::pending::<()>().await;
+    });
+    let fingerprint = move || {
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/hosts/fingerprint")
+            .header("authorization", "Bearer test-token")
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"address":"127.0.0.1","port":{port}}}"#
+            )))
+            .unwrap()
+    };
+    let pending: Vec<_> = (0..2)
+        .map(|_| tokio::spawn(app.clone().oneshot(fingerprint())))
+        .collect();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let response = app.clone().oneshot(fingerprint()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let headers = response.headers().clone();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(
+        String::from_utf8(bytes.to_vec()).unwrap(),
+        r#"{"error":"too many SSH fingerprint checks; retry shortly"}"#
+    );
+    assert!(headers.get("retry-after").is_none());
+    for task in pending {
+        task.abort();
+    }
+    held.abort();
+}
