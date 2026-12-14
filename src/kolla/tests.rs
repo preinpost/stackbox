@@ -1,3 +1,4 @@
+use super::gpu::{gpu_host_install_script, gpu_pci_seed_script, simulated_inventory_check};
 use super::*;
 use std::io::Write;
 use std::process::{Command, Stdio};

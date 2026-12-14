@@ -1,8 +1,7 @@
 //! The scripts that verify a finished deployment: Keystone, Skyline, Neutron and Nova checks.
 
-use super::{
-    CONFIG_DIR, OSC_VENV, gpu_advertise_script, gpu_compute_setup_script, gpu_verify_script,
-};
+use super::gpu::{gpu_advertise_script, gpu_compute_setup_script, gpu_verify_script};
+use super::{CONFIG_DIR, OSC_VENV};
 
 /// `computes`: the nova-compute services that must be up; none for a control VM whose
 /// computes join later, which only checks that the Nova API answers.
