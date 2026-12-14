@@ -50,8 +50,8 @@ mv -f "$tmp" "$dir/{name}"
 "#
     );
     format!(
-        "timeout {seconds} bash -c '{}'",
-        script.replace('\'', "'\\''")
+        "timeout {seconds} bash -c {}",
+        crate::util::sh_quote(&script)
     )
 }
 
@@ -694,11 +694,6 @@ pub(crate) fn inspect_script() -> String {
         .replace("@MSB_VERSION@", super::MSB_VERSION)
 }
 
-/// Quote one shell word, so a path from an inspection reaches the script as data.
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
-
 /// The guest-side probe: one process reads the kernel's GPU stack. stackbox's kernel carries
 /// VFIO, mdev and the `mtty` driver built in, so an absent path means the feature did not
 /// come up, not that a module is unloaded. The last line is the marker earlier coordinators
@@ -726,7 +721,7 @@ pub(crate) fn smoke_script(token: &str, kernel: Option<&str>) -> Result<String> 
         .map(|path| {
             format!(
                 "export MSB_PATH=\"$HOME/.microsandbox/bin/msb\"\nexport MSB_LIBKRUNFW_PATH={}\n",
-                shell_quote(path)
+                crate::util::sh_quote(path)
             )
         })
         .unwrap_or_default();

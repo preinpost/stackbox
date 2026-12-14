@@ -3476,7 +3476,7 @@ fn gpu_pci_seed_script(gpu: Option<&crate::model::GpuConfig>, hosts: &[String]) 
     let devices = gpu.device_count();
     let hosts = hosts
         .iter()
-        .map(|host| crate::gpu::sh_quote(host))
+        .map(|host| crate::util::sh_quote(host))
         .collect::<Vec<_>>()
         .join(" ");
     format!(
