@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { makeQueryClient } from "../test-utils";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Stackbox, Job } from "../api/client";
@@ -145,9 +146,7 @@ test("draws the compute an expansion is adding with its own pending card", () =>
     target_host: "edge",
   } as Job;
   // Link faults are set through the API, which needs a client.
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const { container } = render(
     <QueryClientProvider client={client}>
       <NodeTopology stackbox={multi} job={job} />
@@ -452,9 +451,7 @@ function renderEndpoints() {
   return render(
     <QueryClientProvider
       client={
-        new QueryClient({
-          defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-        })
+        makeQueryClient()
       }
     >
       <Endpoints stackbox={exposureStackbox} />
@@ -694,9 +691,7 @@ test("shows Data stores through the relay as a zero-install tunnel bar and reuse
   render(
     <QueryClientProvider
       client={
-        new QueryClient({
-          defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-        })
+        makeQueryClient()
       }
     >
       <Datastores stackbox={ready} />

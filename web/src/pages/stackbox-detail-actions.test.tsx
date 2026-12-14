@@ -1,4 +1,5 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { makeQueryClient } from "../test-utils";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -64,9 +65,7 @@ const remoteHost = {
 };
 
 function renderPage(stackbox: Stackbox, posts: string[] = []) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, init?: RequestInit) => {

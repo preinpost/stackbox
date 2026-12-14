@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { makeQueryClient } from "../test-utils";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -48,9 +49,7 @@ const entry = (id: number, message: string): LogEntry => ({
 });
 
 function clientWithLogs(id: string, entries: LogEntry[]) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  const client = makeQueryClient();
   client.setQueryData(keys.logs(id), entries);
   return client;
 }

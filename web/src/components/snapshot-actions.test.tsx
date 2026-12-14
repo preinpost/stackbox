@@ -1,4 +1,5 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { makeQueryClient } from "../test-utils";
 import { render, screen, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
@@ -36,9 +37,7 @@ const remoteHost = {
 };
 
 function importClient() {
-  return new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  return makeQueryClient();
 }
 
 test("ImportSnapshotDialog warns and disables submit when no local host is registered", async () => {
@@ -100,9 +99,7 @@ test("ImportSnapshotDialog has no warning and allows submit when a local host ex
 });
 
 test("lists bucket archives by what their metadata files say", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   let submitted: unknown;
   vi.stubGlobal(
     "fetch",
@@ -165,9 +162,7 @@ test("lists bucket archives by what their metadata files say", async () => {
 
 test("enables export for multi-node snapshots and shows compute count in bucket list", async () => {
   const { ExportSnapshotDialog } = await import("./snapshot-actions");
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   let exportedBody: unknown;
   vi.stubGlobal(
     "fetch",
@@ -226,9 +221,7 @@ test("enables export for multi-node snapshots and shows compute count in bucket 
 
 test("lets RestoreSnapshotDialog choose any compatible ready host and updates external host", async () => {
   const { RestoreSnapshotDialog } = await import("./snapshot-actions");
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   let createdBody: unknown;
   vi.stubGlobal(
     "fetch",
@@ -366,9 +359,7 @@ test("lets RestoreSnapshotDialog choose any compatible ready host and updates ex
 
 test("CreateFromBucketDialog shows only usable images with metadata matching registered hosts", async () => {
   const { CreateFromBucketDialog } = await import("./snapshot-actions");
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   let createdBody: unknown;
   vi.stubGlobal(
     "fetch",
@@ -639,9 +630,7 @@ const isDisabledCheckbox = (box: Element) =>
 
 test("RestoreSnapshotDialog offers PCI devices for a multi-node snapshot and sends the picked one", async () => {
   const { RestoreSnapshotDialog } = await import("./snapshot-actions");
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const created: { body?: unknown } = {};
   vi.stubGlobal("fetch", pciRestoreFetch(pciRestoreHosts(), created));
   const user = userEvent.setup();
@@ -682,9 +671,7 @@ test("RestoreSnapshotDialog offers PCI devices for a multi-node snapshot and sen
 
 test("RestoreSnapshotDialog hides PCI devices for a control-only snapshot", async () => {
   const { RestoreSnapshotDialog } = await import("./snapshot-actions");
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   vi.stubGlobal("fetch", pciRestoreFetch(pciRestoreHosts(), {}));
   const user = userEvent.setup();
   render(
@@ -705,9 +692,7 @@ test("RestoreSnapshotDialog hides PCI devices for a control-only snapshot", asyn
 
 test("RestoreSnapshotDialog drops the picked PCI device when the restore host changes", async () => {
   const { RestoreSnapshotDialog } = await import("./snapshot-actions");
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const created: { body?: unknown } = {};
   vi.stubGlobal(
     "fetch",

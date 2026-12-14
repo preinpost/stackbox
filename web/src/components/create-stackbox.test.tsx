@@ -1,5 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { makeQueryClient } from "../test-utils";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
@@ -89,9 +90,7 @@ const plan = (computes: string[]): ReleasePlan => ({
 });
 
 test("previews each VM's source for the chosen release and starts the plan", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const previews: Record<string, unknown>[] = [];
   let started: unknown;
   vi.stubGlobal(
@@ -231,9 +230,7 @@ const renderForm = (client: QueryClient) =>
   );
 
 test("a new stackbox is a control VM with one compute by default", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const previews: Record<string, unknown>[] = [];
   vi.stubGlobal(
     "fetch",
@@ -309,9 +306,7 @@ test("a new stackbox is a control VM with one compute by default", async () => {
 });
 
 test("a release this coordinator cannot install without templates is refused in the preview", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string) => {
@@ -407,9 +402,7 @@ test("turns a bucket's transport error into one line and keeps the log", () => {
 });
 
 test("disables a release whose images miss the chosen host's architecture", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const hostsByArch = [
     {
       id: "amd",
@@ -680,9 +673,7 @@ const disabledOption = (option: HTMLElement) =>
   option.dataset.disabled === "true";
 
 test("mtty is offered on every compute's host, not only the control VM's", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const previews: Record<string, unknown>[] = [];
   vi.stubGlobal("fetch", releasePlan(previews, ["2026.2"]));
   renderForm(client);
@@ -716,9 +707,7 @@ test("mtty is offered on every compute's host, not only the control VM's", async
 });
 
 test("lowering the release drops a GPU the stackbox can no longer have", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const previews: Record<string, unknown>[] = [];
   vi.stubGlobal("fetch", releasePlan(previews, ["2026.2", "2024.2"]));
   renderForm(client);
@@ -743,9 +732,7 @@ test("lowering the release drops a GPU the stackbox can no longer have", async (
 });
 
 test("the oldest supported release offers both GPU modes", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const previews: Record<string, unknown>[] = [];
   vi.stubGlobal("fetch", releasePlan(previews, ["2025.1"]));
   renderForm(client);
@@ -777,9 +764,7 @@ test("the oldest supported release offers both GPU modes", async () => {
 });
 
 test("a simulated GPU carries the fake cards and traits the form names", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const previews: Record<string, unknown>[] = [];
   vi.stubGlobal("fetch", releasePlan(previews, ["2026.2"]));
   renderForm(client);
@@ -906,9 +891,7 @@ const serviceBox = (name: string) =>
   serviceOption(name).querySelector("[role=checkbox]")!;
 
 test("a service the chosen release cannot run is locked with the release it needs", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const previews: Record<string, unknown>[] = [];
   vi.stubGlobal("fetch", servicesFetch(previews, ["2025.2", "2024.2"]));
   renderForm(client);
@@ -929,9 +912,7 @@ test("a service the chosen release cannot run is locked with the release it need
 });
 
 test("choosing Magnum checks Heat, locks it, and marks the plan's memory as estimated", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const previews: Record<string, unknown>[] = [];
   vi.stubGlobal("fetch", servicesFetch(previews, ["2025.2"]));
   renderForm(client);
@@ -948,9 +929,7 @@ test("choosing Magnum checks Heat, locks it, and marks the plan's memory as esti
 });
 
 test("switching to a release that cannot run a selected service unselects it", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const previews: Record<string, unknown>[] = [];
   vi.stubGlobal("fetch", servicesFetch(previews, ["2025.2", "2024.2"]));
   renderForm(client);
@@ -969,9 +948,7 @@ test("switching to a release that cannot run a selected service unselects it", a
 });
 
 test("the GPU mode select and the GPU count share a label row when a GPU is on", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const previews: Record<string, unknown>[] = [];
   vi.stubGlobal("fetch", releasePlan(previews, ["2026.2"]));
   renderForm(client);
@@ -1053,9 +1030,7 @@ const pciFetch = (
 };
 
 test("a vfio-ready PCI device of compute-1 is picked and sent with the plan and the stackbox", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const previews: Record<string, unknown>[] = [];
   const sent = {
     plans: [] as Record<string, unknown>[],
@@ -1100,9 +1075,7 @@ test("a vfio-ready PCI device of compute-1 is picked and sent with the plan and 
 });
 
 test("a PCI device another stackbox on the same host passes through is taken", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const previews: Record<string, unknown>[] = [];
   const sent = {
     plans: [] as Record<string, unknown>[],

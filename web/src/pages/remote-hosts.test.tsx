@@ -1,5 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { makeQueryClient } from "../test-utils";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
@@ -16,9 +17,7 @@ afterEach(() => {
 const fingerprint = `SHA256:${"A".repeat(43)}`;
 
 test("the SSH registration form says the registration starts the check and preparation, and posts no separate check", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const calls: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -75,9 +74,7 @@ test("the SSH registration form says the registration starts the check and prepa
 });
 
 test("requires explicit fingerprint verification, clears it on address changes and keeps credentials out of Query caches", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   let registrations = 0;
   vi.stubGlobal(
     "fetch",
@@ -145,9 +142,7 @@ test("requires explicit fingerprint verification, clears it on address changes a
 });
 
 test("registers this machine as a host; the registration starts its preparation", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const calls: string[] = [];
   let registered = false;
   vi.stubGlobal(
@@ -198,9 +193,7 @@ test("registers this machine as a host; the registration starts its preparation"
 });
 
 test("can delete the local host's snapshots along with its stackboxes", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const deletes: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -252,9 +245,7 @@ test("can delete the local host's snapshots along with its stackboxes", async ()
 });
 
 test("shows a dial-in host's token once, in the command to run on it", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, options?: RequestInit) => {

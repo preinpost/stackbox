@@ -1,5 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { makeQueryClient } from "../test-utils";
 import { render, screen, cleanup, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
@@ -69,9 +70,7 @@ const releasePreview = (body: {
 });
 
 test("defaults to a ready host and sends its ID and public hostname", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   let submitted: unknown;
   vi.stubGlobal(
     "fetch",
@@ -156,9 +155,7 @@ test("defaults to a ready host and sends its ID and public hostname", async () =
 });
 
 test("opens on the host it was launched from and refuses hosts that are not ready", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const checked = { checked_at: Date.now() / 1000 };
   const hosts = [
     {
@@ -273,9 +270,7 @@ test("opens on the host it was launched from and refuses hosts that are not read
 });
 
 test("adds optional services with their dependencies and keeps unavailable ones locked", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const component = (
     id: string,
     depends_on: string[],
@@ -396,9 +391,7 @@ test("adds optional services with their dependencies and keeps unavailable ones 
 });
 
 test("a new stackbox carries one compute by default so a template can join it", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const planned: { components: string[]; computes: number; layout?: string }[] =
     [];
   let submitted: { computes?: number; layout?: string; components?: string[] } =
@@ -467,9 +460,7 @@ test("a new stackbox carries one compute by default so a template can join it", 
 });
 
 test("asks to register a host when there is none", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, options?: RequestInit) => {
@@ -670,9 +661,7 @@ test("allows deployment only for a running all-in-one VM and preserves legacy st
 });
 
 test("retries a failed expansion on a stackbox its leftover VM marked broken", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const user = userEvent.setup();
   let submitted: unknown;
   vi.stubGlobal(
@@ -756,9 +745,7 @@ test("retries a failed expansion on a stackbox its leftover VM marked broken", a
 });
 
 test("adds the next compute to the stackbox's primary host by default", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const user = userEvent.setup();
   let submitted: unknown;
   vi.stubGlobal(
@@ -925,9 +912,7 @@ function stubStackboxApi(
 }
 
 test("adds a compute from a compatible compute template", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const user = userEvent.setup();
   const plan = { ...singleVmPlan(), computes: 1 };
   const posted = stubStackboxApi("/computes", [
@@ -987,9 +972,7 @@ test("adds a compute from a compatible compute template", async () => {
 });
 
 test("freezes one compute VM of a deployed stackbox as a compute template", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const user = userEvent.setup();
   const posted = stubStackboxApi("/stackboxes/grow/snapshots");
   render(
@@ -1017,9 +1000,7 @@ test("freezes one compute VM of a deployed stackbox as a compute template", asyn
 });
 
 test("freezes a compute VM on another host and disables whole-stackbox freeze", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const user = userEvent.setup();
   const posted = stubStackboxApi("/stackboxes/grow/snapshots");
   const base = grownStackbox();
@@ -1084,9 +1065,7 @@ test("freezes a compute VM on another host and disables whole-stackbox freeze", 
 });
 
 test("freezes a stackbox on a remote host, which keeps the snapshot", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const user = userEvent.setup();
   const posted = stubStackboxApi(
     "/stackboxes/grow/snapshots",
@@ -1124,9 +1103,7 @@ test("freezes a stackbox on a remote host, which keeps the snapshot", async () =
 });
 
 test("shows primary and share host storage in freeze tooltip when a remote-host stackbox has shares", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   stubStackboxApi("/stackboxes/grow/snapshots", [], [
     {
       id: "edge",
@@ -1182,9 +1159,7 @@ function controlOnlyStackbox(): Stackbox {
 }
 
 test("freezes the control VM of a deployed stackbox as a control template", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const user = userEvent.setup();
   const posted = stubStackboxApi("/stackboxes/grow/snapshots");
   render(
@@ -1218,9 +1193,7 @@ test("freezes the control VM of a deployed stackbox as a control template", asyn
 });
 
 test("a stackbox without computes is frozen as a control template only", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const user = userEvent.setup();
   const posted = stubStackboxApi("/stackboxes/grow/snapshots");
   render(
@@ -1247,9 +1220,7 @@ test("a stackbox without computes is frozen as a control template only", async (
 });
 
 test("a stackbox made from a control template gains computes instead of a redeploy", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const user = userEvent.setup();
   const plan = { ...singleVmPlan(), computes: 1 };
   const posted = stubStackboxApi("/computes", [
@@ -1298,9 +1269,7 @@ test("a stackbox made from a control template gains computes instead of a redepl
 });
 
 test("starts a stackbox from a control template through the restore dialog", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const user = userEvent.setup();
   const posted = stubStackboxApi("/stackboxes");
   const plan = controlOnlyStackbox().plan!;
@@ -1351,9 +1320,7 @@ test("starts a stackbox from a control template through the restore dialog", asy
 });
 
 test("deletes only the records when asked, without the host", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const deletes: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -1407,9 +1374,7 @@ test("deletes only the records when asked, without the host", async () => {
 });
 
 test("places compute VMs on other hosts when the coordinator has a relay", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   let submitted: unknown;
   const node = singleVmPlan().nodes[0];
   vi.stubGlobal(
@@ -1565,9 +1530,7 @@ function stubComputeApi(hosts: unknown[]) {
 }
 
 test("compute-1 added to a control-only stackbox takes a PCI device of its host", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const user = userEvent.setup();
   const posted = stubComputeApi([pciLocalHost()]);
   render(
@@ -1595,9 +1558,7 @@ test("compute-1 added to a control-only stackbox takes a PCI device of its host"
 });
 
 test("compute-2 added to a stackbox that already has a compute offers no PCI device", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const user = userEvent.setup();
   const posted = stubComputeApi([pciLocalHost()]);
   render(
