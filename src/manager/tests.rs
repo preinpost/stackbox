@@ -10581,11 +10581,13 @@ async fn a_third_concurrent_ssh_discovery_request_gets_429() {
     // A listener that accepts and never answers keeps each discovery permit held.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
+    let (accepted_tx, accepted_rx) = tokio::sync::oneshot::channel();
     let held = tokio::spawn(async move {
         let mut sockets = Vec::new();
         for _ in 0..2 {
             sockets.push(listener.accept().await.unwrap().0);
         }
+        let _ = accepted_tx.send(());
         std::future::pending::<()>().await;
     });
     let fingerprint = move || {
@@ -10602,7 +10604,11 @@ async fn a_third_concurrent_ssh_discovery_request_gets_429() {
     let pending: Vec<_> = (0..2)
         .map(|_| tokio::spawn(app.clone().oneshot(fingerprint())))
         .collect();
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Both permits are held once the listener has accepted both connections.
+    tokio::time::timeout(Duration::from_secs(30), accepted_rx)
+        .await
+        .expect("both discovery connections reach the listener")
+        .unwrap();
     let response = app.clone().oneshot(fingerprint()).await.unwrap();
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
     let headers = response.headers().clone();
