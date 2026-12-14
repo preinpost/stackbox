@@ -1,6 +1,6 @@
 use super::{
     link::AgentLink,
-    protocol::{Operation, Reply, Request, VERSION},
+    protocol::{Operation, Reply, Request},
 };
 use crate::link::Impair;
 use crate::{
@@ -21,11 +21,7 @@ pub struct AgentBackend {
 }
 impl AgentBackend {
     fn request(&self, operation: Operation) -> Request {
-        Request {
-            version: VERSION,
-            coordinator_id: self.coordinator_id.clone(),
-            operation,
-        }
+        Request::new(self.coordinator_id.clone(), operation)
     }
     async fn call(&self, operation: Operation, sink: Option<EventSink>) -> Result<Reply> {
         self.link.call(self.request(operation), sink).await

@@ -739,11 +739,7 @@ impl StackboxManager {
         };
         let reply = link
             .call(
-                Request {
-                    version: VERSION,
-                    coordinator_id: self.coordinator_id()?,
-                    operation,
-                },
+                Request::new(self.coordinator_id()?, operation),
                 None,
             )
             .await
@@ -1076,11 +1072,7 @@ impl StackboxManager {
             } else {
                 Operation::PciUnbind { bdf: bdf.clone() }
             };
-            let request = Request {
-                version: VERSION,
-                coordinator_id: self.coordinator_id()?,
-                operation,
-            };
+            let request = Request::new(self.coordinator_id()?, operation);
             match self.host_link(stored)?.call(request, None).await? {
                 Reply::Inspection { inspection } => *inspection,
                 _ => anyhow::bail!("unexpected stackbox-agent response to the PCI helper"),
@@ -1104,16 +1096,7 @@ impl StackboxManager {
         let id = job.id.as_str();
         let link = self.host_link(stored)?;
         let coordinator_id = self.coordinator_id()?;
-        let call = |operation| {
-            link.call(
-                Request {
-                    version: VERSION,
-                    coordinator_id: coordinator_id.clone(),
-                    operation,
-                },
-                None,
-            )
-        };
+        let call = |operation| link.call(Request::new(coordinator_id.clone(), operation), None);
         self.host_event(id, "Checking the host's stackbox agent")?;
         let hello = call(Operation::Hello).await?;
         anyhow::ensure!(
@@ -1439,11 +1422,7 @@ impl StackboxManager {
             Ok(link) => {
                 let reply = link
                     .call(
-                        Request {
-                            version: VERSION,
-                            coordinator_id: self.coordinator_id()?,
-                            operation: Operation::RemoveGolden,
-                        },
+                        Request::new(self.coordinator_id()?, Operation::RemoveGolden),
                         None,
                     )
                     .await;
