@@ -852,6 +852,19 @@ mod tests {
     }
 
     #[test]
+    fn a_request_serializes_to_its_wire_bytes() {
+        let request = Request {
+            version: VERSION,
+            coordinator_id: "c".into(),
+            operation: Operation::Hello,
+        };
+        assert_eq!(
+            serde_json::to_string(&request).unwrap(),
+            r#"{"version":1,"coordinator_id":"c","operation":{"operation":"hello"}}"#
+        );
+    }
+
+    #[test]
     fn legacy_hello_is_readable_without_advertising_the_new_layout() {
         let reply: Reply =
             serde_json::from_str(r#"{"result":"hello","version":1,"arch":"aarch64"}"#).unwrap();
