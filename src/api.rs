@@ -36,6 +36,17 @@ struct App {
 pub struct ErrorBody {
     pub error: String,
 }
+impl App {
+    /// Takes one SSH discovery slot, or answers 429 with `busy` as the message.
+    fn discovery_permit(
+        &self,
+        busy: &'static str,
+    ) -> Result<tokio::sync::SemaphorePermit<'_>, ApiError> {
+        self.ssh_discovery
+            .try_acquire()
+            .map_err(|_| ApiError(StatusCode::TOO_MANY_REQUESTS, busy.into()))
+    }
+}
 struct ApiError(StatusCode, String);
 impl From<anyhow::Error> for ApiError {
     fn from(e: anyhow::Error) -> Self {
@@ -309,12 +320,7 @@ async fn host_fingerprint(
 ) -> Result<Json<HostKey>, ApiError> {
     let target = body(value)?;
     target.validate().map_err(bad)?;
-    let _permit = app.ssh_discovery.try_acquire().map_err(|_| {
-        ApiError(
-            StatusCode::TOO_MANY_REQUESTS,
-            "too many SSH fingerprint checks; retry shortly".into(),
-        )
-    })?;
+    let _permit = app.discovery_permit("too many SSH fingerprint checks; retry shortly")?;
     Ok(Json(
         crate::remote::ssh::fingerprint(&target)
             .await
@@ -338,12 +344,7 @@ async fn test_connection(
                 )
             })?
             .map_err(bad)?;
-    let _permit = app.ssh_discovery.try_acquire().map_err(|_| {
-        ApiError(
-            StatusCode::TOO_MANY_REQUESTS,
-            "too many SSH connection tests; retry shortly".into(),
-        )
-    })?;
+    let _permit = app.discovery_permit("too many SSH connection tests; retry shortly")?;
     let identity = crate::remote::ssh::Session::test_connection(&request)
         .await
         .map_err(bad)?;
