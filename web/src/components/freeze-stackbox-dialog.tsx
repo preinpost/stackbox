@@ -32,7 +32,7 @@ export const templateNodes = (stackbox: Stackbox) =>
           .map((spec) => `compute-${spec.index}`),
       ]
     : [];
-export const templateLabel = (node: string) =>
+const templateLabel = (node: string) =>
   node === "control" ? "control (control 템플릿)" : `${node} (compute 템플릿)`;
 
 /** A PCI stackbox's compute-1 holds a device the snapshot does not carry, so it is never frozen. */
