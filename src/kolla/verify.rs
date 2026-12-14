@@ -8,7 +8,7 @@ use super::{
 /// computes join later, which only checks that the Nova API answers.
 ///
 /// `release` names the OpenStack series the stackbox installed; it decides whether a `mtty`
-/// stackbox's nova-compute carries stackbox's backport (see [`config::nova_mtty_patch`]).
+/// stackbox's nova-compute carries stackbox's backport (see [`super::config::nova_mtty_patch`]).
 pub(super) fn verify_script(
     components: &[String],
     computes: usize,
