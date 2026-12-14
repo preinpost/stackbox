@@ -26,11 +26,28 @@ impl AgentBackend {
     async fn call(&self, operation: Operation, sink: Option<EventSink>) -> Result<Reply> {
         self.link.call(self.request(operation), sink).await
     }
-    async fn done(&self, operation: Operation, sink: Option<EventSink>) -> Result<()> {
-        match self.call(operation, sink).await? {
-            Reply::Done => Ok(()),
-            _ => bail!("unexpected stackbox-agent response"),
+    /// The agent's reply to `operation`, as far as `pick` accepts it; any other reply fails
+    /// with `unexpected`.
+    async fn expect<T>(
+        &self,
+        operation: Operation,
+        sink: Option<EventSink>,
+        unexpected: &'static str,
+        pick: impl FnOnce(Reply) -> Option<T>,
+    ) -> Result<T> {
+        match pick(self.call(operation, sink).await?) {
+            Some(value) => Ok(value),
+            None => bail!(unexpected),
         }
+    }
+    async fn done(&self, operation: Operation, sink: Option<EventSink>) -> Result<()> {
+        self.expect(
+            operation,
+            sink,
+            "unexpected stackbox-agent response",
+            |reply| matches!(reply, Reply::Done).then_some(()),
+        )
+        .await
     }
     /// Deploy as the host-side job `job_id`, which keeps running if this request ends.
     /// `reference` is the kolla-ansible ref the coordinator resolved for the stackbox's release;
@@ -62,44 +79,59 @@ impl AgentBackend {
     }
     /// Whether the host's agent takes the template transfer operations.
     pub async fn supports_template_transfer(&self) -> Result<bool> {
-        match self.call(Operation::Hello, None).await? {
-            Reply::Hello {
-                supports_template_transfer,
-                ..
-            } => Ok(supports_template_transfer),
-            _ => bail!("unexpected stackbox-agent hello response"),
-        }
+        self.expect(
+            Operation::Hello,
+            None,
+            "unexpected stackbox-agent hello response",
+            |reply| match reply {
+                Reply::Hello {
+                    supports_template_transfer,
+                    ..
+                } => Some(supports_template_transfer),
+                _ => None,
+            },
+        )
+        .await
     }
     /// Whether the host's agent matches this coordinator's build and supports direct
     /// presigned bucket uploads (`ExportBundleArchive`, `UploadArchiveParts`, `DiscardArchive`).
     pub async fn supports_direct_upload(&self) -> Result<bool> {
-        match self.call(Operation::Hello, None).await? {
-            Reply::Hello {
-                build_id,
-                supports_template_transfer,
-                ..
-            } => Ok(supports_template_transfer && build_id == crate::BUILD_ID),
-            _ => bail!("unexpected stackbox-agent hello response"),
-        }
+        self.expect(
+            Operation::Hello,
+            None,
+            "unexpected stackbox-agent hello response",
+            |reply| match reply {
+                Reply::Hello {
+                    build_id,
+                    supports_template_transfer,
+                    ..
+                } => Some(supports_template_transfer && build_id == crate::BUILD_ID),
+                _ => None,
+            },
+        )
+        .await
     }
     /// The reference of the copy of `snapshot_id` this coordinator left on the host.
     pub async fn find_snapshot(
         &self,
         snapshot_id: String,
     ) -> Result<Option<(String, Vec<crate::stackbox::NodeSnapshot>)>> {
-        match self
-            .call(Operation::FindSnapshot { snapshot_id }, None)
-            .await?
-        {
-            Reply::Found {
-                reference: Some(reference),
-                nodes,
-            } => Ok(Some((reference, nodes))),
-            Reply::Found {
-                reference: None, ..
-            } => Ok(None),
-            _ => bail!("unexpected stackbox-agent response"),
-        }
+        self.expect(
+            Operation::FindSnapshot { snapshot_id },
+            None,
+            "unexpected stackbox-agent response",
+            |reply| match reply {
+                Reply::Found {
+                    reference: Some(reference),
+                    nodes,
+                } => Some(Some((reference, nodes))),
+                Reply::Found {
+                    reference: None, ..
+                } => Some(None),
+                _ => None,
+            },
+        )
+        .await
     }
     /// Have the host download an archive from a presigned URL into transfer `transfer_id`.
     pub async fn fetch_archive(
@@ -185,19 +217,19 @@ impl AgentBackend {
         transfer_id: String,
         reference: String,
     ) -> Result<(String, u64)> {
-        match self
-            .call(
-                Operation::ExportArchive {
-                    transfer_id,
-                    reference,
-                },
-                None,
-            )
-            .await?
-        {
-            Reply::Archived { sha256, size_bytes } => Ok((sha256, size_bytes)),
-            _ => bail!("unexpected stackbox-agent export response"),
-        }
+        self.expect(
+            Operation::ExportArchive {
+                transfer_id,
+                reference,
+            },
+            None,
+            "unexpected stackbox-agent export response",
+            |reply| match reply {
+                Reply::Archived { sha256, size_bytes } => Some((sha256, size_bytes)),
+                _ => None,
+            },
+        )
+        .await
     }
     /// Export a single-VM or multi-node snapshot into transfer `transfer_id`'s staging file on
     /// the host, packing multi-node archives locally there. Emits `DeployEvent::Transfer`
@@ -211,22 +243,22 @@ impl AgentBackend {
         gpu: Option<crate::model::GpuConfig>,
         sink: EventSink,
     ) -> Result<(String, u64)> {
-        match self
-            .call(
-                Operation::ExportBundleArchive {
-                    transfer_id,
-                    reference,
-                    nodes,
-                    compute,
-                    gpu,
-                },
-                Some(sink),
-            )
-            .await?
-        {
-            Reply::Archived { sha256, size_bytes } => Ok((sha256, size_bytes)),
-            _ => bail!("unexpected stackbox-agent bundle export response"),
-        }
+        self.expect(
+            Operation::ExportBundleArchive {
+                transfer_id,
+                reference,
+                nodes,
+                compute,
+                gpu,
+            },
+            Some(sink),
+            "unexpected stackbox-agent bundle export response",
+            |reply| match reply {
+                Reply::Archived { sha256, size_bytes } => Some((sha256, size_bytes)),
+                _ => None,
+            },
+        )
+        .await
     }
     /// Upload a batch of multipart parts from transfer `transfer_id`'s staged archive directly
     /// to a bucket via presigned PUT URLs. Emits `DeployEvent::Transfer` progress to `sink` and
@@ -242,23 +274,23 @@ impl AgentBackend {
         ca_pem: Option<String>,
         sink: EventSink,
     ) -> Result<Vec<(u32, String)>> {
-        match self
-            .call(
-                Operation::UploadArchiveParts {
-                    transfer_id,
-                    part_size,
-                    first_part,
-                    part_urls,
-                    ca_pem,
-                    size_bytes,
-                },
-                Some(sink),
-            )
-            .await?
-        {
-            Reply::UploadedParts { parts } => Ok(parts),
-            _ => bail!("unexpected stackbox-agent upload response"),
-        }
+        self.expect(
+            Operation::UploadArchiveParts {
+                transfer_id,
+                part_size,
+                first_part,
+                part_urls,
+                ca_pem,
+                size_bytes,
+            },
+            Some(sink),
+            "unexpected stackbox-agent upload response",
+            |reply| match reply {
+                Reply::UploadedParts { parts } => Some(parts),
+                _ => None,
+            },
+        )
+        .await
     }
     /// Delete transfer `transfer_id`'s staging files on the host if still present.
     pub async fn discard_archive(&self, transfer_id: String) -> Result<()> {
@@ -326,50 +358,74 @@ impl AgentBackend {
         transfer_id: String,
         snapshot_id: String,
     ) -> Result<ImportedSnapshot> {
-        match self
-            .call(
-                Operation::ImportArchive {
-                    transfer_id,
-                    snapshot_id,
-                },
-                None,
-            )
-            .await?
-        {
-            Reply::Imported { snapshot } => Ok(snapshot),
-            _ => bail!("unexpected stackbox-agent import response"),
-        }
+        self.expect(
+            Operation::ImportArchive {
+                transfer_id,
+                snapshot_id,
+            },
+            None,
+            "unexpected stackbox-agent import response",
+            |reply| match reply {
+                Reply::Imported { snapshot } => Some(snapshot),
+                _ => None,
+            },
+        )
+        .await
     }
     async fn nodes(&self, operation: Operation) -> Result<Vec<StackboxNode>> {
-        match self.call(operation, None).await? {
-            Reply::Nodes { nodes } => Ok(nodes),
-            _ => bail!("unexpected stackbox-agent response"),
-        }
+        self.expect(
+            operation,
+            None,
+            "unexpected stackbox-agent response",
+            |reply| match reply {
+                Reply::Nodes { nodes } => Some(nodes),
+                _ => None,
+            },
+        )
+        .await
     }
 }
 impl Backend for AgentBackend {
     fn remove_golden(&self) -> BoxFuture<'_, Result<usize>> {
         Box::pin(async {
-            match self.call(Operation::RemoveGolden, None).await? {
-                Reply::GoldenRemoved { groups } => Ok(groups),
-                _ => bail!("unexpected stackbox-agent response"),
-            }
+            self.expect(
+                Operation::RemoveGolden,
+                None,
+                "unexpected stackbox-agent response",
+                |reply| match reply {
+                    Reply::GoldenRemoved { groups } => Some(groups),
+                    _ => None,
+                },
+            )
+            .await
         })
     }
     fn scan(&self) -> BoxFuture<'_, Result<BTreeMap<String, Vec<StackboxNode>>>> {
         Box::pin(async {
-            match self.call(Operation::Scan, None).await? {
-                Reply::Inventory { stackboxes } => Ok(stackboxes),
-                _ => bail!("unexpected stackbox-agent inventory response"),
-            }
+            self.expect(
+                Operation::Scan,
+                None,
+                "unexpected stackbox-agent inventory response",
+                |reply| match reply {
+                    Reply::Inventory { stackboxes } => Some(stackboxes),
+                    _ => None,
+                },
+            )
+            .await
         })
     }
     fn public_ports(&self) -> BoxFuture<'_, Result<Vec<u16>>> {
         Box::pin(async {
-            match self.call(Operation::PublicPorts, None).await? {
-                Reply::PublicPorts { bases } => Ok(bases),
-                _ => bail!("unexpected stackbox-agent public ports response"),
-            }
+            self.expect(
+                Operation::PublicPorts,
+                None,
+                "unexpected stackbox-agent public ports response",
+                |reply| match reply {
+                    Reply::PublicPorts { bases } => Some(bases),
+                    _ => None,
+                },
+            )
+            .await
         })
     }
     fn create(
@@ -441,22 +497,22 @@ impl Backend for AgentBackend {
     }
     fn ssh_keys(&self, id: String) -> BoxFuture<'_, Result<(String, String)>> {
         Box::pin(async move {
-            match self
-                .call(
-                    Operation::SshKeys {
-                        stackbox_id: id,
-                        generation: self.generation.clone(),
-                    },
-                    None,
-                )
-                .await?
-            {
-                Reply::SshKeys {
-                    public_key,
-                    private_key,
-                } => Ok((public_key, private_key)),
-                _ => bail!("unexpected stackbox-agent response"),
-            }
+            self.expect(
+                Operation::SshKeys {
+                    stackbox_id: id,
+                    generation: self.generation.clone(),
+                },
+                None,
+                "unexpected stackbox-agent response",
+                |reply| match reply {
+                    Reply::SshKeys {
+                        public_key,
+                        private_key,
+                    } => Some((public_key, private_key)),
+                    _ => None,
+                },
+            )
+            .await
         })
     }
     fn deploy_compute(
@@ -538,19 +594,19 @@ impl Backend for AgentBackend {
         _: Vec<String>,
     ) -> BoxFuture<'_, Result<Endpoints>> {
         Box::pin(async move {
-            match self
-                .call(
-                    Operation::Endpoints {
-                        stackbox_id: id,
-                        generation: self.generation.clone(),
-                    },
-                    None,
-                )
-                .await?
-            {
-                Reply::Endpoints { endpoints } => Ok(endpoints),
-                _ => bail!("unexpected stackbox-agent endpoints response"),
-            }
+            self.expect(
+                Operation::Endpoints {
+                    stackbox_id: id,
+                    generation: self.generation.clone(),
+                },
+                None,
+                "unexpected stackbox-agent endpoints response",
+                |reply| match reply {
+                    Reply::Endpoints { endpoints } => Some(endpoints),
+                    _ => None,
+                },
+            )
+            .await
         })
     }
     fn control_script(&self, id: String, script: String) -> BoxFuture<'_, Result<String>> {
@@ -583,22 +639,22 @@ impl Backend for AgentBackend {
         sink: EventSink,
     ) -> BoxFuture<'_, Result<FrozenSnapshot>> {
         Box::pin(async move {
-            match self
-                .call(
-                    Operation::Freeze {
-                        stackbox_id: id,
-                        generation: self.generation.clone(),
-                        snapshot_id,
-                        node,
-                        labels,
-                    },
-                    Some(sink),
-                )
-                .await?
-            {
-                Reply::Frozen { snapshot } => Ok(snapshot),
-                _ => bail!("unexpected stackbox-agent freeze response"),
-            }
+            self.expect(
+                Operation::Freeze {
+                    stackbox_id: id,
+                    generation: self.generation.clone(),
+                    snapshot_id,
+                    node,
+                    labels,
+                },
+                Some(sink),
+                "unexpected stackbox-agent freeze response",
+                |reply| match reply {
+                    Reply::Frozen { snapshot } => Some(snapshot),
+                    _ => None,
+                },
+            )
+            .await
         })
     }
     fn restore(
@@ -684,19 +740,19 @@ impl Backend for AgentBackend {
         snapshot_id: String,
     ) -> BoxFuture<'_, Result<ImportedSnapshot>> {
         Box::pin(async move {
-            match self
-                .call(
-                    Operation::ImportSnapshot {
-                        archive: archive.display().to_string(),
-                        snapshot_id,
-                    },
-                    None,
-                )
-                .await?
-            {
-                Reply::Imported { snapshot } => Ok(snapshot),
-                _ => bail!("unexpected stackbox-agent import response"),
-            }
+            self.expect(
+                Operation::ImportSnapshot {
+                    archive: archive.display().to_string(),
+                    snapshot_id,
+                },
+                None,
+                "unexpected stackbox-agent import response",
+                |reply| match reply {
+                    Reply::Imported { snapshot } => Some(snapshot),
+                    _ => None,
+                },
+            )
+            .await
         })
     }
     fn impair(&self, id: String, node: String, impair: Impair) -> BoxFuture<'_, Result<()>> {
