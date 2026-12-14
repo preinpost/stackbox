@@ -731,3 +731,117 @@ impl Backend for AgentBackend {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Answers every request with `Reply::Purged`, which no backend method expects.
+    struct WrongReply;
+    impl AgentLink for WrongReply {
+        fn call(&self, _: Request, _: Option<EventSink>) -> BoxFuture<'_, Result<Reply>> {
+            Box::pin(async { Ok(Reply::Purged { stackboxes: 0 }) })
+        }
+        fn terminal(&self, _: Request, _: TerminalIo) -> BoxFuture<'_, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn backend() -> AgentBackend {
+        AgentBackend {
+            link: Arc::new(WrongReply),
+            coordinator_id: "coordinator".into(),
+            generation: "g1".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unexpected_agent_reply_fails_with_the_operations_own_message() {
+        let backend = backend();
+        let sink: EventSink = Arc::new(|_| Ok(()));
+        let message = |error: anyhow::Error| error.to_string();
+        assert_eq!(
+            message(backend.attach("job".into(), 0, sink).await.unwrap_err()),
+            "unexpected stackbox-agent response"
+        );
+        assert_eq!(
+            message(backend.supports_template_transfer().await.unwrap_err()),
+            "unexpected stackbox-agent hello response"
+        );
+        assert_eq!(
+            message(backend.supports_direct_upload().await.unwrap_err()),
+            "unexpected stackbox-agent hello response"
+        );
+        assert_eq!(
+            message(backend.find_snapshot("s".into()).await.unwrap_err()),
+            "unexpected stackbox-agent response"
+        );
+        assert_eq!(
+            message(
+                backend
+                    .export_archive("t".into(), "r".into())
+                    .await
+                    .unwrap_err()
+            ),
+            "unexpected stackbox-agent export response"
+        );
+        assert_eq!(
+            message(
+                backend
+                    .import_archive("t".into(), "s".into())
+                    .await
+                    .unwrap_err()
+            ),
+            "unexpected stackbox-agent import response"
+        );
+        assert_eq!(
+            message(backend.remove_golden().await.unwrap_err()),
+            "unexpected stackbox-agent response"
+        );
+        assert_eq!(
+            message(backend.scan().await.unwrap_err()),
+            "unexpected stackbox-agent inventory response"
+        );
+        assert_eq!(
+            message(backend.public_ports().await.unwrap_err()),
+            "unexpected stackbox-agent public ports response"
+        );
+        assert_eq!(
+            message(backend.ssh_keys("id".into()).await.unwrap_err()),
+            "unexpected stackbox-agent response"
+        );
+        assert_eq!(
+            message(
+                backend
+                    .endpoints("id".into(), None, vec![])
+                    .await
+                    .unwrap_err()
+            ),
+            "unexpected stackbox-agent endpoints response"
+        );
+        assert_eq!(
+            message(
+                backend
+                    .freeze(
+                        "id".into(),
+                        "s".into(),
+                        None,
+                        BTreeMap::new(),
+                        Arc::new(|_| Ok(()))
+                    )
+                    .await
+                    .unwrap_err()
+            ),
+            "unexpected stackbox-agent freeze response"
+        );
+        assert_eq!(
+            message(
+                backend
+                    .import_snapshot("a".into(), "s".into())
+                    .await
+                    .unwrap_err()
+            ),
+            "unexpected stackbox-agent import response"
+        );
+    }
+}
