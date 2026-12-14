@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
 
+use crate::util::hex;
+
 /// Environment variable naming the libkrunfw library this process boots from, overriding the
 /// installed kernel. Hosts prepared by stackbox get their own installation instead.
 pub const LIBKRUNFW_VAR: &str = "STACKBOX_LIBKRUNFW_PATH";
@@ -163,10 +165,6 @@ pub fn validate_filename(name: &str) -> Result<()> {
         "invalid stackbox kernel library name"
     );
     Ok(())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn sha256_file(path: &Path) -> Result<String> {

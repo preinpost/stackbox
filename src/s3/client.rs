@@ -13,6 +13,8 @@ use std::{
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use zeroize::Zeroizing;
 
+use crate::util::hex;
+
 const MIB: u64 = 1024 * 1024;
 const MAX_PARTS: u64 = 10_000;
 const ATTEMPTS: u32 = 4;
@@ -840,10 +842,6 @@ fn encode(value: &str, path: bool) -> String {
         }
     }
     encoded
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn hmac(key: &[u8], data: &[u8]) -> [u8; 32] {
