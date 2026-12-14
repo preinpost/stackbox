@@ -949,11 +949,10 @@ impl StackboxManager {
                 let result = ssh
                     .rpc(
                         &agent.artifact.sha256,
-                        &crate::remote::protocol::Request {
-                            version: crate::remote::protocol::VERSION,
+                        &crate::remote::protocol::Request::new(
                             coordinator_id,
-                            operation: crate::remote::protocol::Operation::Hello,
-                        },
+                            crate::remote::protocol::Operation::Hello,
+                        ),
                         None,
                     )
                     .await;
