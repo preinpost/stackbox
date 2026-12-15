@@ -18,16 +18,31 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
+import { toast } from "./toast";
 
 export function Button({
   variant = "default",
+  size = "md",
+  loading = false,
   className = "",
+  disabled,
+  children,
   ...props
 }: ComponentProps<typeof BaseButton> & {
   variant?: "default" | "primary" | "danger" | "ghost";
+  size?: "sm" | "md";
+  loading?: boolean;
 }) {
   return (
-    <BaseButton className={`btn btn-${variant} ${className}`} {...props} />
+    <BaseButton
+      className={`btn btn-${variant} ${size === "sm" ? "btn-sm" : ""} ${className}`}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
+      {...props}
+    >
+      {loading && <LoaderCircle size={16} className="btn-spinner" aria-hidden="true" />}
+      {children}
+    </BaseButton>
   );
 }
 const labels: Record<string, string> = {
@@ -57,14 +72,16 @@ export function StatusBadge({ status }: { status: string }) {
   return (
     <span className={`status-badge status-${status}`}>
       <span className="status-dot" />
-      {labels[status] ?? status}
+      {labels[status] ?? (status || "알 수 없음")}
     </span>
   );
 }
 export function ErrorNotice({
   error,
   retry,
+  title = "요청을 완료하지 못했습니다",
 }: {
+  title?: string;
   error: unknown;
   retry?: () => void;
 }) {
@@ -72,7 +89,7 @@ export function ErrorNotice({
     <div role="alert" className="error-notice">
       <CircleAlert size={17} className="shrink-0" />
       <div className="min-w-0 flex-1">
-        <strong>요청을 완료하지 못했습니다</strong>
+        <strong>{title}</strong>
         <p className="break-words">
           {error instanceof Error ? error.message : String(error)}
         </p>
@@ -134,7 +151,7 @@ export function Modal({
   closeDisabled,
 }: {
   title: string;
-  description: string;
+  description?: string;
   children: ReactNode;
   className?: string;
   closeDisabled?: boolean;
@@ -147,15 +164,20 @@ export function Modal({
       <Dialog.Viewport className="modal-viewport">
         <Dialog.Popup
           ref={popup}
-          initialFocus={popup}
+          initialFocus={() =>
+            popup.current?.querySelector<HTMLElement>("[autofocus]") ??
+            popup.current
+          }
           className={`modal ${className}`}
         >
           <div className="modal-heading">
             <div>
               <Dialog.Title className="modal-title">{title}</Dialog.Title>
-              <Dialog.Description className="muted mt-1 text-sm">
-                {description}
-              </Dialog.Description>
+              {description && (
+                <Dialog.Description className="muted mt-1 text-sm">
+                  {description}
+                </Dialog.Description>
+              )}
             </div>
             <Dialog.Close
               className="icon-button"
@@ -262,30 +284,45 @@ export function CopyText({
   /** Accessible name when `label` already ends in its own wording. */
   name?: string;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const copied = state === "copied";
   const timeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timeout.current), []);
+  const subject = name ?? label ?? (hideValue ? "값" : value);
   return (
+    <>
     <button
       type="button"
       className={`copy-text ${hideValue ? "copy-only" : ""}`}
-      title={copied ? "복사됨" : "클릭해서 복사"}
+      title={copied ? "복사됨" : state === "failed" ? "복사하지 못했습니다" : "클릭해서 복사"}
       aria-label={`${name ?? label ?? (hideValue ? "값" : value)} 복사`}
       onClick={async (event) => {
         const target = event.currentTarget;
         try {
           await navigator.clipboard.writeText(value);
-          setCopied(true);
-          clearTimeout(timeout.current);
-          timeout.current = setTimeout(() => setCopied(false), 1500);
+          setState("copied");
+          toast.success(`${subject} 복사했습니다`);
         } catch {
-          window.getSelection()?.selectAllChildren(target);
+          if (!hideValue) window.getSelection()?.selectAllChildren(target);
+          setState("failed");
+          toast.error(`${subject} 복사하지 못했습니다`);
         }
+        clearTimeout(timeout.current);
+        timeout.current = setTimeout(() => setState("idle"), 2500);
       }}
     >
       {!hideValue && <span>{label ?? value}</span>}
       {copied ? <Check size={14} /> : <Copy size={14} />}
     </button>
+    <span className="sr-only" aria-live="polite">
+      {copied ? "복사했습니다" : ""}
+    </span>
+    {state === "failed" && (
+      <span className="copy-error" role="status" aria-live="polite">
+        복사하지 못했습니다
+      </span>
+    )}
+    </>
   );
 }
 
