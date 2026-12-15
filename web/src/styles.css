@@ -6605,3 +6605,263 @@ html[data-theme="dark"] .phase-current .phase-marker {
   font-size: var(--fs-xs);
   font-weight: 550;
 }
+
+/* Round 4: stackbox list — compact rows, filter chips, mobile info blocks. */
+.data-table td[data-col="services"] .tags {
+  flex-wrap: nowrap;
+}
+.data-table th,
+.data-table td {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+.data-table .release-cell {
+  font-size: var(--fs-xs);
+}
+.data-table td[data-col="action"],
+.data-table th:last-child {
+  width: 40px;
+  padding-left: 4px;
+  padding-right: 12px;
+}
+.data-table th[aria-sort="ascending"] button,
+.data-table th[aria-sort="descending"] button {
+  color: var(--ink);
+}
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.filter-chip:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.filter-chip[aria-pressed="true"] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.chip-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+button.metric-filter {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border-radius: var(--r-xs);
+}
+button.metric-label {
+  width: 100%;
+  text-align: left;
+}
+button.metric-filter:hover,
+button.metric-filter[aria-pressed="true"] {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.metric-detail button.metric-filter {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 760px) {
+  .data-table,
+  .data-table tbody {
+    display: block;
+    width: 100%;
+  }
+  .data-table thead,
+  .data-table thead tr,
+  .data-table thead th {
+    display: block;
+    position: absolute;
+    left: 0;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .data-table tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 6px;
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .data-table tr:last-child {
+    border-bottom: 0;
+  }
+  .data-table td {
+    display: block;
+    height: auto;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+    font-size: var(--fs-xs);
+    color: var(--ink-3);
+  }
+  .data-table td[data-col="id"] {
+    flex: 1 1 0;
+    order: -2;
+  }
+  .data-table td[data-col="status"] {
+    flex: 0 1 auto;
+    max-width: 46%;
+    margin-left: auto;
+    order: -2;
+  }
+  .data-table td[data-col="status"] .cellnote {
+    white-space: normal;
+  }
+  /* A zero-height full-width item breaks the row: name + status, then details. */
+  .data-table tbody tr::after {
+    content: "";
+    order: -1;
+    flex: 0 0 100%;
+    height: 0;
+  }
+  .data-table td[data-col="status"] .cellnote {
+    text-align: right;
+  }
+  .data-table td[data-col="id"] .stackbox-name-cell {
+    min-width: 0;
+  }
+  .stackbox-name-cell > span:last-child {
+    min-width: 0;
+  }
+  .stackbox-name-cell strong,
+  .stackbox-name-cell small {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .data-table td[data-col="host"],
+  .data-table td[data-col="openstack"],
+  .data-table td[data-col="resources"] {
+    margin-top: 6px;
+  }
+  .data-table td[data-col="host"] {
+    order: 1;
+  }
+  .data-table td[data-col="openstack"] {
+    order: 2;
+  }
+  .data-table td[data-col="resources"] {
+    order: 3;
+  }
+  .data-table td[data-col="host"]::after,
+  .data-table td[data-col="openstack"]::after {
+    content: "·";
+    margin-left: 6px;
+    color: var(--ink-4);
+  }
+  .stackbox-avatar {
+    display: none;
+  }
+  .stackbox-name-cell {
+    gap: 0;
+  }
+  .data-table td[data-col="resources"] .cellnote {
+    display: none;
+  }
+  .data-table td[data-col="resources"] .vmcount::after {
+    content: " VM";
+    font-weight: 450;
+    color: var(--ink-3);
+    font-size: var(--fs-2xs);
+  }
+  .data-table td[data-col="services"],
+  .data-table td[data-col="created_at"],
+  .data-table td[data-col="action"] {
+    display: none;
+  }
+  .filter-chips {
+    width: 100%;
+  }
+}
+
+.data-table td[data-col="id"] .stackbox-name-cell {
+  min-width: 0;
+}
+.data-table td[data-col="id"] .stackbox-name-cell > span:last-child {
+  min-width: 0;
+}
+.data-table td[data-col="id"] strong,
+.data-table td[data-col="id"] small {
+  display: block;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.data-table .vmcount small,
+.data-table .vmcount .cellnote {
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .data-table td[data-col="id"] strong,
+  .data-table td[data-col="id"] small {
+    max-width: 100%;
+  }
+}
+@media (min-width: 761px) {
+  .toolbar-right .search-input {
+    min-width: 380px;
+  }
+}
+.data-table td[data-col="status"] .cellnote {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.data-table td[data-col="id"] strong,
+.data-table td[data-col="id"] small {
+  max-width: 150px;
+}
+@media (min-width: 761px) {
+  .data-table .stackbox-avatar {
+    width: 32px;
+    height: 32px;
+  }
+  .data-table .tag {
+    padding: 2px 5px;
+  }
+  .data-table td[data-col="services"] .tags {
+    gap: 3px;
+  }
+}
+@media (min-width: 761px) {
+  .data-table th:last-child,
+  .data-table td[data-col="action"] {
+    width: 32px;
+    padding-left: 0;
+    padding-right: 6px;
+  }
+  .data-table td[data-col="id"] strong,
+  .data-table td[data-col="id"] small {
+    max-width: 130px;
+  }
+}
