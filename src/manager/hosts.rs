@@ -864,12 +864,7 @@ impl StackboxManager {
         let ssh = Session::connect(&stored.host, credentials).await?;
         let mut inspection = ssh.inspect().await?;
         // Keep the boot evidence of preparation while the runtime it verified is unchanged.
-        inspection.vm_boot_verified = inspection.runtime_ready()
-            && previous.vm_boot_verified
-            && previous.msb_version == inspection.msb_version;
-        let same_kernel = previous.msb_version == inspection.msb_version
-            && previous.custom_kernel == inspection.custom_kernel;
-        inspection.keep_verification(previous, same_kernel);
+        carry_verification(previous, &mut inspection);
         let ready = inspection.vm_boot_verified;
         self.host_inspection(host_id, inspection)?;
         anyhow::ensure!(
