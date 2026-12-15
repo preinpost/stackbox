@@ -8,11 +8,12 @@ use reqwest::{Method, Response, StatusCode, Url, header};
 use sha2::{Digest, Sha256};
 use std::{
     path::Path,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime},
 };
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use zeroize::Zeroizing;
 
+use super::sigv4::{amz_date, encode};
 use crate::util::hex;
 
 const MIB: u64 = 1024 * 1024;
@@ -88,9 +89,9 @@ pub struct Client {
     base: Url,
     /// `/<bucket>` in path style; empty when the bucket is part of the host name.
     root: String,
-    region: String,
-    access_key_id: String,
-    secret: Zeroizing<String>,
+    pub(super) region: String,
+    pub(super) access_key_id: String,
+    pub(super) secret: Zeroizing<String>,
     /// Size of every part but the last. R2 requires them to be equal.
     min_part: u64,
     attempts: u32,
@@ -403,43 +404,6 @@ impl Client {
         url.set_query(Some(&query));
         Ok(url)
     }
-    /// SigV4 query authentication of a request signing only its host, with an unsigned body.
-    fn presigned_query(
-        &self,
-        method: &str,
-        path: &str,
-        host: &str,
-        extra: &[(&str, &str)],
-        expires: u64,
-        date: &str,
-    ) -> String {
-        let scope = format!("{}/{}/s3/aws4_request", &date[..8], self.region);
-        let credential = format!("{}/{scope}", self.access_key_id);
-        let expires = expires.to_string();
-        let mut pairs: Vec<(String, String)> = [
-            ("X-Amz-Algorithm", "AWS4-HMAC-SHA256"),
-            ("X-Amz-Credential", credential.as_str()),
-            ("X-Amz-Date", date),
-            ("X-Amz-Expires", expires.as_str()),
-            ("X-Amz-SignedHeaders", "host"),
-        ]
-        .into_iter()
-        .chain(extra.iter().copied())
-        .map(|(name, value)| (encode(name, false), encode(value, false)))
-        .collect();
-        pairs.sort();
-        let query = pairs
-            .into_iter()
-            .map(|(name, value)| format!("{name}={value}"))
-            .collect::<Vec<_>>()
-            .join("&");
-        let canonical = format!("{method}\n{path}\n{query}\nhost:{host}\n\nhost\nUNSIGNED-PAYLOAD");
-        format!(
-            "{query}&X-Amz-Signature={}",
-            self.signature(&canonical, date)
-        )
-    }
-
     async fn send(&self, call: Call<'_>) -> Result<Response> {
         let path = match call.key {
             Some(key) => format!("{}/{}", self.root, encode(key, true)),
@@ -513,51 +477,6 @@ impl Client {
             }
             tokio::time::sleep(Duration::from_secs(1 << attempt)).await;
         }
-    }
-
-    /// The SigV4 `Authorization` header. `headers` are lowercase and get sorted.
-    fn authorization(
-        &self,
-        method: &str,
-        path: &str,
-        query: &str,
-        headers: &mut [(String, String)],
-        payload: &str,
-        date: &str,
-    ) -> String {
-        headers.sort();
-        let canonical_headers: String = headers
-            .iter()
-            .map(|(name, value)| format!("{name}:{}\n", value.trim()))
-            .collect();
-        let signed = headers
-            .iter()
-            .map(|(name, _)| name.as_str())
-            .collect::<Vec<_>>()
-            .join(";");
-        let canonical =
-            format!("{method}\n{path}\n{query}\n{canonical_headers}\n{signed}\n{payload}");
-        let scope = format!("{}/{}/s3/aws4_request", &date[..8], self.region);
-        format!(
-            "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed}, Signature={}",
-            self.access_key_id,
-            self.signature(&canonical, date)
-        )
-    }
-    /// Hex SigV4 signature of a canonical request made at `date`.
-    fn signature(&self, canonical: &str, date: &str) -> String {
-        let day = &date[..8];
-        let scope = format!("{day}/{}/s3/aws4_request", self.region);
-        let to_sign = format!(
-            "AWS4-HMAC-SHA256\n{date}\n{scope}\n{}",
-            hex(&Sha256::digest(canonical))
-        );
-        let secret = Zeroizing::new(format!("AWS4{}", *self.secret));
-        let mut key = hmac(secret.as_bytes(), day.as_bytes());
-        for part in [self.region.as_str(), "s3", "aws4_request"] {
-            key = hmac(&key, part.as_bytes());
-        }
-        hex(&hmac(&key, to_sign.as_bytes()))
     }
 }
 
@@ -831,35 +750,6 @@ fn describe(status: StatusCode, body: &str, what: &str) -> anyhow::Error {
     }
 }
 
-/// S3 URI encoding: every byte but unreserved characters, and `/` in object paths.
-fn encode(value: &str, path: bool) -> String {
-    let mut encoded = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) || (path && byte == b'/') {
-            encoded.push(byte as char);
-        } else {
-            encoded.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    encoded
-}
-
-fn hmac(key: &[u8], data: &[u8]) -> [u8; 32] {
-    let mut block = [0u8; 64];
-    if key.len() > 64 {
-        block[..32].copy_from_slice(&Sha256::digest(key));
-    } else {
-        block[..key.len()].copy_from_slice(key);
-    }
-    let mut inner = Sha256::new();
-    inner.update(block.map(|b| b ^ 0x36));
-    inner.update(data);
-    let mut outer = Sha256::new();
-    outer.update(block.map(|b| b ^ 0x5c));
-    outer.update(inner.finalize());
-    outer.finalize().into()
-}
-
 /// Inner text of each `<name>` element. S3 responses are flat enough for this.
 fn blocks<'a>(xml: &'a str, name: &str) -> Vec<&'a str> {
     let (open, close) = (format!("<{name}>"), format!("</{name}>"));
@@ -919,20 +809,6 @@ fn escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-fn amz_date(time: SystemTime) -> String {
-    let secs = time
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-    let (year, month, day) = civil(secs.div_euclid(86_400));
-    let rest = secs.rem_euclid(86_400);
-    format!(
-        "{year:04}{month:02}{day:02}T{:02}{:02}{:02}Z",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
-    )
-}
 /// Seconds since the epoch of an ISO 8601 UTC time such as `2024-05-01T12:30:00.000Z`.
 fn parse_time(text: &str) -> Option<u64> {
     let (date, time) = text.split_once('T')?;
@@ -942,18 +818,6 @@ fn parse_time(text: &str) -> Option<u64> {
     let mut time = time.splitn(3, ':').map(|p| p.parse::<i64>().ok());
     let (hour, minute, second) = (time.next()??, time.next()??, time.next()??);
     u64::try_from(days(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second).ok()
-}
-/// Civil date of a day count since 1970-01-01 (Howard Hinnant's algorithm).
-fn civil(days: i64) -> (i64, i64, i64) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    (yoe + era * 400 + i64::from(month <= 2), month, day)
 }
 fn days(year: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
@@ -965,7 +829,9 @@ fn days(year: i64, month: i64, day: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::sigv4::{civil, hmac};
     use super::*;
+    use std::time::UNIX_EPOCH;
 
     fn example(path_style: bool) -> Client {
         let bucket = super::super::Bucket {
