@@ -61,13 +61,15 @@ impl StackboxManager {
             .hosts
             .get(id)
             .cloned()
-            .ok_or_else(|| NotFound(format!("host '{id}'")).into())
+            .or_not_found("host", id)
+            .map_err(Into::into)
     }
     pub fn host(&self, id: &str) -> Result<RemoteHost> {
         self.hosts()?
             .into_iter()
             .find(|h| h.id == id)
-            .ok_or_else(|| NotFound(format!("host '{id}'")).into())
+            .or_not_found("host", id)
+            .map_err(Into::into)
     }
     pub fn register_host(&self, request: RegisterHost) -> Result<RemoteHost> {
         request.validate()?;
@@ -312,10 +314,7 @@ impl StackboxManager {
             if !self.is_accepting() {
                 return Err(conflict("daemon is draining"));
             }
-            let host = state
-                .hosts
-                .get(id)
-                .ok_or_else(|| NotFound(format!("host '{id}'")))?;
+            let host = state.hosts.get(id).or_not_found("host", id)?;
             if host.host.active_job.is_some() {
                 return Err(conflict("host has an active job"));
             }
@@ -353,7 +352,7 @@ impl StackboxManager {
             let stored = state
                 .hosts
                 .get_mut(&request.id)
-                .ok_or_else(|| NotFound(format!("host '{}'", request.id)))?;
+                .or_not_found("host", request.id)?;
             if stored.host.active_job.is_some() {
                 return Err(conflict("host has an active job"));
             }
@@ -402,7 +401,8 @@ impl StackboxManager {
             .host_jobs
             .get(id)
             .cloned()
-            .ok_or_else(|| NotFound(format!("host job '{id}'")).into())
+            .or_not_found("host job", id)
+            .map_err(Into::into)
     }
     /// The self-contained script that installs the stackbox-vfio-bind helper on host `id` for
     /// `user`, the account the host's agent runs `sudo -n` as: an SSH host's login user by default.
@@ -581,11 +581,7 @@ impl StackboxManager {
             {
                 return Err(conflict("a stackbox operation is running on this host"));
             }
-            let host = &mut state
-                .hosts
-                .get_mut(id)
-                .ok_or_else(|| NotFound(format!("host '{id}'")))?
-                .host;
+            let host = &mut state.hosts.get_mut(id).or_not_found("host", id)?.host;
             if only_unready && matches!(host.status, HostStatus::Ready) {
                 return Err(conflict("host is already ready"));
             }
@@ -1560,10 +1556,7 @@ fn normalize_pci_request(bdf: &str) -> Result<String> {
 /// a live stackbox holding the device is a conflict; the host must have the helper and the device
 /// among its candidates; a bind refuses a device the host reports protected.
 fn ensure_pci_request(state: &State, host_id: &str, bdf: &str, kind: HostJobKind) -> Result<()> {
-    let stored = state
-        .hosts
-        .get(host_id)
-        .ok_or_else(|| NotFound(format!("host '{host_id}'")))?;
+    let stored = state.hosts.get(host_id).or_not_found("host", host_id)?;
     if let Some(stackbox) = state.stackboxes.values().find(|stackbox| {
         stackbox.status != StackboxStatus::Deleted
             && stackbox.host_of("compute-1") == Some(host_id)

@@ -152,6 +152,16 @@ impl std::fmt::Display for NotFound {
     }
 }
 impl std::error::Error for NotFound {}
+
+/// Turns a failed lookup into the `NotFound` that names the record: `host 'h1' not found`.
+trait OrNotFound<T> {
+    fn or_not_found(self, kind: &str, id: impl std::fmt::Display) -> Result<T, NotFound>;
+}
+impl<T> OrNotFound<T> for Option<T> {
+    fn or_not_found(self, kind: &str, id: impl std::fmt::Display) -> Result<T, NotFound> {
+        self.ok_or_else(|| NotFound(format!("{kind} '{id}'")))
+    }
+}
 #[derive(Debug)]
 pub struct Conflict(pub String);
 impl std::fmt::Display for Conflict {
@@ -183,10 +193,7 @@ fn bad_request(message: impl Into<String>) -> anyhow::Error {
 /// kernel is deliberately not consulted: this machine may never have been prepared, and its
 /// VMs may never be the ones that carry the device.
 fn ensure_mtty_host(state: &State, host_id: &str) -> Result<()> {
-    let stored = state
-        .hosts
-        .get(host_id)
-        .ok_or_else(|| NotFound(format!("host '{host_id}'")))?;
+    let stored = state.hosts.get(host_id).or_not_found("host", host_id)?;
     let Some(inspection) = stored.host.inspection.as_ref() else {
         return Err(mtty_host_error(
             host_id,
@@ -235,10 +242,7 @@ fn ensure_pci_host(state: &State, host_id: &str, pci_devices: &[String]) -> Resu
     if pci_devices.is_empty() {
         return Ok(());
     }
-    let stored = state
-        .hosts
-        .get(host_id)
-        .ok_or_else(|| NotFound(format!("host '{host_id}'")))?;
+    let stored = state.hosts.get(host_id).or_not_found("host", host_id)?;
     let Some(inspection) = stored.host.inspection.as_ref() else {
         return Err(bad_request(format!(
             "host '{host_id}' has not been inspected yet, so its PCI devices are unknown; check it under Hosts"
@@ -610,7 +614,8 @@ impl StackboxManager {
             .stackboxes
             .get(id)
             .cloned()
-            .ok_or_else(|| NotFound(format!("stackbox '{id}'")).into())
+            .or_not_found("stackbox", id)
+            .map_err(Into::into)
     }
     pub fn job(&self, id: &str) -> Result<Job> {
         self.0
@@ -621,7 +626,8 @@ impl StackboxManager {
             .jobs
             .get(id)
             .cloned()
-            .ok_or_else(|| NotFound(format!("job '{id}'")).into())
+            .or_not_found("job", id)
+            .map_err(Into::into)
     }
     pub fn jobs(&self) -> Result<Vec<Job>> {
         Ok(self
@@ -927,10 +933,7 @@ impl StackboxManager {
             .impair(id.into(), node.into(), impair)
             .await?;
         self.update(|state| {
-            let stackbox = state
-                .stackboxes
-                .get_mut(id)
-                .ok_or_else(|| NotFound(format!("stackbox '{id}'")))?;
+            let stackbox = state.stackboxes.get_mut(id).or_not_found("stackbox", id)?;
             if impair == crate::link::Impair::default() {
                 stackbox.faults.remove(node);
             } else {
@@ -1135,7 +1138,7 @@ impl StackboxManager {
             .state
             .hosts
             .get(host_id)
-            .ok_or_else(|| NotFound(format!("host '{host_id}'")))?;
+            .or_not_found("host", host_id)?;
         let link: Arc<dyn crate::remote::link::AgentLink> = match stored.host.kind {
             HostKind::Local => self.0.local_link.clone(),
             HostKind::Agent => Arc::new(crate::remote::hub::HubLink {
@@ -1244,11 +1247,7 @@ impl StackboxManager {
         host_id: &str,
         multinode: bool,
     ) -> Result<(u64, Option<String>, IpAddr, bool)> {
-        let host = &state
-            .hosts
-            .get(host_id)
-            .ok_or_else(|| NotFound(format!("host '{host_id}'")))?
-            .host;
+        let host = &state.hosts.get(host_id).or_not_found("host", host_id)?.host;
         if !matches!(host.status, crate::remote::HostStatus::Ready) || host.active_job.is_some() {
             return Err(conflict(format!(
                 "host '{host_id}' must finish preparation before creating stackboxes"
@@ -2134,7 +2133,7 @@ impl StackboxManager {
             let stackbox = state
                 .stackboxes
                 .get_mut(id)
-                .ok_or_else(|| NotFound(format!("stackbox '{id}'")))?;
+                .or_not_found("stackbox", id)?;
             ensure_idle(stackbox)?;
             if stackbox
                 .host_id
@@ -2225,7 +2224,7 @@ impl StackboxManager {
             let stackbox = state
                 .stackboxes
                 .get(id)
-                .ok_or_else(|| NotFound(format!("stackbox '{id}'")))?;
+                .or_not_found("stackbox", id)?;
             ensure_idle(stackbox)?;
             let plan = stackbox
                 .plan
@@ -2487,7 +2486,7 @@ impl StackboxManager {
             let stackbox = state
                 .stackboxes
                 .get_mut(id)
-                .ok_or_else(|| NotFound(format!("stackbox '{id}'")))?;
+                .or_not_found("stackbox", id)?;
             ensure_idle(stackbox)?;
             if stackbox
                 .host_id
@@ -2561,10 +2560,7 @@ impl StackboxManager {
     ) -> Result<Job> {
         let job = self.update(|state| {
             self.ensure_accepting()?;
-            let stackbox = state
-                .stackboxes
-                .get_mut(id)
-                .ok_or_else(|| NotFound(format!("stackbox '{id}'")))?;
+            let stackbox = state.stackboxes.get_mut(id).or_not_found("stackbox", id)?;
             ensure_idle(stackbox)?;
             if !own_host_job
                 && stackbox

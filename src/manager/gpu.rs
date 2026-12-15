@@ -5,7 +5,9 @@
 //! record. The guest script reads the metadata; the portal only talks to this module.
 //! Nothing here needs a real GPU, and nothing computes on the values.
 
-use super::{NotFound, StackboxManager, bad_request, conflict, now, stackbox_components};
+use super::{
+    NotFound, OrNotFound, StackboxManager, bad_request, conflict, now, stackbox_components,
+};
 use crate::{
     gpu,
     model::{GpuConfig, GpuLoad, GpuLoadView, MAX_GPU_COUNT, StackboxInstance, StackboxStatus},
@@ -100,10 +102,7 @@ impl StackboxManager {
             .await?;
         let server_id = instance.id.clone();
         self.update(|state| {
-            let stackbox = state
-                .stackboxes
-                .get_mut(id)
-                .ok_or_else(|| NotFound(format!("stackbox '{id}'")))?;
+            let stackbox = state.stackboxes.get_mut(id).or_not_found("stackbox", id)?;
             stackbox.gpu_loads.insert(server_id.clone(), load.clone());
             stackbox.updated_at = now();
             Ok(())
