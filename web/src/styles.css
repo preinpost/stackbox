@@ -6998,3 +6998,111 @@ button.metric-filter[aria-pressed="true"] {
 .plan-meter-bar.over span {
   background: var(--bad);
 }
+
+/* Round 6: stackbox detail. */
+.detail-banners {
+  display: grid;
+  gap: var(--s2);
+  margin-bottom: var(--s4);
+}
+.detail-banners > * {
+  margin-bottom: 0;
+}
+.detail-bottom-grid {
+  align-items: start;
+}
+.detail-tabs .datastore-panel,
+.detail-tabs .topology,
+.detail-tabs .recent-logs-panel {
+  margin-top: var(--s4);
+}
+.phase-list[hidden] {
+  display: none;
+}
+.phase-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--fs-md, 15px);
+  font-weight: 650;
+}
+.phase-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.phase-toggle:hover {
+  background: var(--surface-2);
+}
+.phase-fail-chip {
+  padding: 1px 8px;
+  border: 1px solid var(--bad-line);
+  border-radius: 999px;
+  background: var(--bad-bg);
+  color: var(--bad);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+}
+.phase-state {
+  font-size: var(--fs-2xs);
+  color: var(--ink-4);
+  white-space: nowrap;
+}
+.phase-state.done {
+  color: var(--ok);
+}
+.phase-state.running {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.phase-state.failed {
+  color: var(--bad);
+  font-weight: 650;
+}
+.phase-failed {
+  background: var(--bad-bg);
+  box-shadow: inset 0 0 0 1px var(--bad-line);
+}
+.phase-failed .phase-marker {
+  border-color: var(--bad);
+  background: var(--bad);
+  color: #fff;
+}
+html[data-theme="dark"] .phase-failed .phase-marker {
+  color: #2a1712;
+}
+.phase-failed strong {
+  color: var(--bad);
+  font-weight: 650;
+}
+.job-step-state {
+  margin-left: 8px;
+  color: var(--ink-4);
+  font-size: var(--fs-2xs);
+}
+.job-steps li.failed .job-step-state {
+  color: var(--bad);
+  font-weight: 650;
+}
+.action-menu .menu-divider {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--line);
+}
+.action-menu .delete-trigger {
+  margin-top: 0;
+  color: var(--bad);
+}
+.action-menu .delete-trigger:hover:not(:disabled),
+.action-menu .delete-trigger:focus-visible {
+  background: var(--bad-bg);
+}

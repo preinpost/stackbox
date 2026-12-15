@@ -1884,7 +1884,12 @@ export function CheckServicesButton({
   const client = useQueryClient();
   const mutation = useMutation({
     mutationFn: () => api.settle(stackbox.id),
-    onSuccess: () => refresh(client),
+    onSuccess: () => {
+      refresh(client);
+      toast.success(`'${stackbox.id}' 서비스 확인을 시작했습니다. 결과는 Jobs에서 볼 수 있습니다.`);
+    },
+    onError: (error) =>
+      toast.error(`서비스 확인에 실패했습니다: ${error.message}`),
   });
   const allowed =
     deployed &&

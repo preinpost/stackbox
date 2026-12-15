@@ -1,5 +1,6 @@
 import { Tabs } from "@base-ui/react/tabs";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 import {
@@ -86,7 +87,8 @@ import {
 } from "../lib";
 import { shellTargets } from "../components/shell-targets";
 import { JobRow } from "./jobs";
-import { StepProgress } from "../components/job-steps";
+import { StepProgress, stepName } from "../components/job-steps";
+import { toast } from "../components/toast";
 
 // xterm is large; load it only when a shell is opened.
 const StackboxTerminal = lazy(() =>
@@ -94,6 +96,23 @@ const StackboxTerminal = lazy(() =>
     default: m.StackboxTerminal,
   })),
 );
+
+const TABS = ["overview", "logs", "jobs", "shell", "gpu"];
+/** The tab named by `?tab=`, so a reload or a shared link lands where it was. */
+function readTab() {
+  if (typeof window === "undefined") return "overview";
+  const tab = new URLSearchParams(window.location.search).get("tab");
+  return tab && TABS.includes(tab) ? tab : "overview";
+}
+function writeTab(tab: string) {
+  const params = new URLSearchParams(window.location.search);
+  if (tab === "overview") params.delete("tab");
+  else params.set("tab", tab);
+  const query = params.toString();
+  const url = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
+  if (url !== `${window.location.pathname}${window.location.search}${window.location.hash}`)
+    window.history.replaceState(window.history.state, "", url);
+}
 
 export function StackboxDetailRoute() {
   const { stackboxId } = useParams({ from: "/stackboxes/$stackboxId" });
@@ -103,9 +122,14 @@ export function StackboxDetailPage({ id }: { id: string }) {
   const query = useQuery(stackboxQuery(id));
   const jobs = useQuery(jobsQuery());
   const hosts = useQuery(hostsQuery());
-  const [tab, setTab] = useState("overview");
+  const [tab, setTabState] = useState(readTab);
+  const [addressView, setAddressView] = useState<AddressView>("relay");
+  const setTab = (value: string) => {
+    setTabState(value);
+    writeTab(value);
+  };
   // The shell connects when its tab is first opened and stays up across tab changes.
-  const [shellOpened, setShellOpened] = useState(false);
+  const [shellOpened, setShellOpened] = useState(() => readTab() === "shell");
   if (query.isPending) return <Loading label="Stackbox 정보를 불러오는 중" />;
   if (query.error)
     return (
@@ -123,6 +147,9 @@ export function StackboxDetailPage({ id }: { id: string }) {
       </>
     );
   const stackbox = query.data;
+  const showGpu = stackbox.status !== "deleted" && Boolean(stackbox.plan?.gpu);
+  // A `?tab=gpu` link to a stackbox without GPU has no panel to show.
+  const activeTab = tab === "gpu" && !showGpu ? "overview" : tab;
   const history = [...(jobs.data ?? [])]
     .filter((j) => j.stackbox_id === id)
     .sort((a, b) => b.created_at - a.created_at);
@@ -177,23 +204,7 @@ export function StackboxDetailPage({ id }: { id: string }) {
           </div>
         )}
       </div>
-      {!isDeployableStackbox(stackbox) && stackbox.status !== "deleted" && (
-        <div className="warning-notice">
-          기존 다중 VM 구성입니다. 이 Stackbox의 상태 조회와 삭제는 계속 사용할 수
-          있습니다. 배포하려면 Stackbox를 새로 만드세요.
-        </div>
-      )}
-      {stackbox.observation_error && (
-        <div role="alert" className="warning-notice">
-          {stackbox.observation_error}
-          <p className="mt-1 text-xs">
-            마지막으로 확인한 VM 상태를 표시합니다. 메모리와 포트 예약은
-            유지됩니다.
-            {stackbox.last_seen_at &&
-              ` · 마지막 확인 ${dateTime(stackbox.last_seen_at)}`}
-          </p>
-        </div>
-      )}
+      <div className="detail-banners">
       {stackbox.error && (
         <div className="error-notice">
           <CircleAlert size={18} className="shrink-0" />
@@ -220,6 +231,23 @@ export function StackboxDetailPage({ id }: { id: string }) {
               </p>
             )}
           </div>
+        </div>
+      )}
+      {stackbox.observation_error && (
+        <div role="alert" className="warning-notice">
+          {stackbox.observation_error}
+          <p className="mt-1 text-xs">
+            마지막으로 확인한 VM 상태를 표시합니다. 메모리와 포트 예약은
+            유지됩니다.
+            {stackbox.last_seen_at &&
+              ` · 마지막 확인 ${dateTime(stackbox.last_seen_at)}`}
+          </p>
+        </div>
+      )}
+      {!isDeployableStackbox(stackbox) && stackbox.status !== "deleted" && (
+        <div className="warning-notice">
+          기존 다중 VM 구성입니다. 이 Stackbox의 상태 조회와 삭제는 계속 사용할 수
+          있습니다. 배포하려면 Stackbox를 새로 만드세요.
         </div>
       )}
       {activeJob?.kind === "snapshot" && (
@@ -277,6 +305,7 @@ export function StackboxDetailPage({ id }: { id: string }) {
           </span>
         </div>
       )}
+      </div>
       <div className="detail-facts" role="group" aria-label="Stackbox 주요 정보">
         <div>
           <Cpu size={16} />
@@ -332,7 +361,7 @@ export function StackboxDetailPage({ id }: { id: string }) {
         )}
       </div>
       <Tabs.Root
-        value={tab}
+        value={activeTab}
         onValueChange={(value: string) => {
           setTab(value);
           if (value === "shell") setShellOpened(true);
@@ -359,17 +388,26 @@ export function StackboxDetailPage({ id }: { id: string }) {
           </Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="overview" className="tab-panel">
-          <NodeTopology stackbox={stackbox} job={activeJob} />
+          {/* Connection details come first; the VM drawing and logs support them. */}
           <div className="detail-bottom-grid">
-            <DeploymentPhases stackbox={stackbox} />
-            <Endpoints stackbox={stackbox} />
+            <Endpoints
+              stackbox={stackbox}
+              viewMode={addressView}
+              onViewModeChange={setAddressView}
+            />
+            <DeploymentPhases stackbox={stackbox} collapsible />
           </div>
+          <Datastores
+            stackbox={stackbox}
+            viewMode={addressView}
+            onViewModeChange={setAddressView}
+          />
+          <NodeTopology stackbox={stackbox} job={activeJob} />
           <RecentLogs
             id={id}
             live={Boolean(stackbox.active_job)}
             onOpenLogs={() => setTab("logs")}
           />
-          <Datastores stackbox={stackbox} />
         </Tabs.Panel>
         <Tabs.Panel value="logs" className="tab-panel">
           <LogViewer id={id} />
@@ -450,6 +488,15 @@ function StackboxActionsMenu({
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const items = () =>
+    Array.from(
+      menu.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? [],
+    );
+  useEffect(() => {
+    // Opening moves focus onto the first usable item.
+    if (open) items()[0]?.focus();
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const dismiss = (event: PointerEvent) => {
@@ -475,6 +522,7 @@ function StackboxActionsMenu({
         type="button"
         className="icon-button line"
         aria-label="더 많은 작업"
+        aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={MENU_ID}
         title="배포 재개 · compute 추가 · 얼리기 · 삭제"
@@ -484,10 +532,28 @@ function StackboxActionsMenu({
       </button>
       <div
         id={MENU_ID}
+        ref={menu}
         className="action-menu"
         role="group"
         aria-label="Stackbox 작업"
         hidden={!open}
+        onKeyDown={(event) => {
+          const list = items();
+          const at = list.indexOf(document.activeElement as HTMLElement);
+          const target =
+            event.key === "ArrowDown"
+              ? list[(at + 1) % list.length]
+              : event.key === "ArrowUp"
+                ? list[(at <= 0 ? list.length : at) - 1]
+                : event.key === "Home"
+                  ? list[0]
+                  : event.key === "End"
+                    ? list[list.length - 1]
+                    : undefined;
+          if (!target) return;
+          event.preventDefault();
+          target.focus();
+        }}
         // A dialog opens from one of these buttons, so the menu steps aside.
         onClick={(event) => {
           if ((event.target as HTMLElement).closest("button")) setOpen(false);
@@ -504,6 +570,7 @@ function StackboxActionsMenu({
         <AddComputeDialog stackbox={stackbox} lastJob={lastExpansion} />
         <CheckServicesButton stackbox={stackbox} deployed={deployed} />
         <FreezeStackboxDialog stackbox={stackbox} />
+        <div className="menu-divider" role="separator" />
         <DeleteStackboxDialog stackbox={stackbox} />
       </div>
     </div>
@@ -531,7 +598,9 @@ export function RecentLogs({
           <Terminal size={16} />
           최근 로그
           {entries.length > 0 && (
-            <span className="count-pill">{entries.length}</span>
+            <span className="count-pill" title="가장 최근 로그만 표시합니다">
+              최근 {entries.length}줄
+            </span>
           )}
         </h2>
         <button type="button" className="text-link" onClick={onOpenLogs}>
@@ -944,33 +1013,106 @@ export function NodeTopology({ stackbox, job }: { stackbox: Stackbox; job?: Job 
     </section>
   );
 }
-export function DeploymentPhases({ stackbox }: { stackbox: Stackbox }) {
+type PhaseState = "failed" | "running" | "done" | "pending";
+const phaseStateText: Record<PhaseState, string> = {
+  failed: "실패",
+  running: "진행 중",
+  done: "완료",
+  pending: "대기",
+};
+
+/** Where each deployment phase stands: a failed stackbox stops at the phase it recorded. */
+function phaseStates(stackbox: Stackbox): PhaseState[] {
+  // A snapshot stops the VM without undoing the deployment it finished.
+  if (stackboxDeployed(stackbox)) return phases.map(() => "done");
+  const failed = ["failed", "broken"].includes(stackbox.status);
+  const at = phases.findIndex((phase) => phase.id === stackbox.phase);
+  return phases.map((_, index) => {
+    if (at < 0) return "pending";
+    if (index < at) return "done";
+    if (index > at) return "pending";
+    if (failed) return "failed";
+    return stackbox.active_job ? "running" : "pending";
+  });
+}
+
+export function DeploymentPhases({
+  stackbox,
+  collapsible = false,
+}: {
+  stackbox: Stackbox;
+  /** A finished deployment folds into a one-line summary. */
+  collapsible?: boolean;
+}) {
+  const states = phaseStates(stackbox);
+  const finished = stackbox.status === "ready";
+  const [open, setOpen] = useState(!(collapsible && finished));
+  const doneCount = states.filter((state) => state === "done").length;
+  const listId = `phase-list-${stackbox.id}`;
+  const failedIndex = states.indexOf("failed");
   return (
     <section className="panel phase-panel">
       <div className="panel-toolbar">
-        <h2 className="flex items-center gap-2">
-          <CheckCheck size={16} />
-          배포 단계
-        </h2>
-        {stackbox.phase && <span className="chip mono">{stackbox.phase}</span>}
+        <h4 className="phase-title">
+          {collapsible && finished ? (
+            <button
+              type="button"
+              className="phase-toggle"
+              aria-expanded={open}
+              aria-controls={listId}
+              onClick={() => setOpen((shown) => !shown)}
+            >
+              {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+              <CheckCheck size={16} />
+              {open
+                ? "배포 단계"
+                : `배포 완료 · ${doneCount}/${phases.length} 단계`}
+            </button>
+          ) : (
+            <>
+              <CheckCheck size={16} />
+              배포 단계
+              {failedIndex >= 0 && (
+                <span className="phase-fail-chip">
+                  {stepName(phases[failedIndex].id)} 단계 실패
+                </span>
+              )}
+            </>
+          )}
+        </h4>
+        {stackbox.phase && !(collapsible && finished && !open) && (
+          <span className="chip mono">{stackbox.phase}</span>
+        )}
       </div>
-      <ol className="phase-list">
-        {phases.map((phase) => {
-          // A snapshot stops the VM without undoing the deployment it finished.
-          const ready = stackboxDeployed(stackbox);
-          const current = stackbox.phase === phase.id;
-          const running = current && Boolean(stackbox.active_job) && !ready;
+      <ol className="phase-list" id={listId} hidden={!open}>
+        {phases.map((phase, index) => {
+          const state = states[index];
+          const running = state === "running";
           return (
             <li
               key={phase.id}
-              className={ready ? "phase-done" : current ? "phase-current" : ""}
+              className={
+                state === "done"
+                  ? "phase-done"
+                  : state === "failed"
+                    ? "phase-failed"
+                    : state === "running"
+                      ? "phase-current"
+                      : ""
+              }
             >
               <span className="phase-marker">
-                {ready ? <Check size={14} /> : current ? <span /> : null}
+                {state === "done" ? (
+                  <Check size={14} />
+                ) : state === "failed" ? (
+                  <CircleAlert size={14} />
+                ) : state === "running" ? (
+                  <span />
+                ) : null}
               </span>
               <div className="phase-text">
                 <div className="phase-heading">
-                  <strong>{phase.label}</strong>
+                  <strong>{stepName(phase.id)}</strong>
                   <span>{phase.description}</span>
                 </div>
                 {running && stackbox.step && (
@@ -980,6 +1122,9 @@ export function DeploymentPhases({ stackbox }: { stackbox: Stackbox }) {
                   </span>
                 )}
               </div>
+              <span className={`phase-state ${state}`}>
+                {phaseStateText[state]}
+              </span>
             </li>
           );
         })}
@@ -1037,7 +1182,26 @@ function CloudflaredLine({ enabled }: { enabled: boolean }) {
   );
 }
 
-export function Endpoints({ stackbox }: { stackbox: Stackbox }) {
+export type AddressView = "relay" | "lan";
+
+/** The LAN/tunnel choice that Endpoints and Data stores share; either works alone with its own state. */
+function useAddressView(
+  view: AddressView | undefined,
+  onChange: ((view: AddressView) => void) | undefined,
+): [AddressView, (view: AddressView) => void] {
+  const [own, setOwn] = useState<AddressView>("relay");
+  return [view ?? own, onChange ?? setOwn];
+}
+
+export function Endpoints({
+  stackbox,
+  viewMode,
+  onViewModeChange,
+}: {
+  stackbox: Stackbox;
+  viewMode?: AddressView;
+  onViewModeChange?: (view: AddressView) => void;
+}) {
   const exposure = stackbox.status !== "deleted" ? stackbox.exposure : null;
   const deployed = stackboxDeployed(stackbox);
   // Credentials come from the VM, which a snapshot has stopped.
@@ -1058,7 +1222,9 @@ export function Endpoints({ stackbox }: { stackbox: Stackbox }) {
   const enable = useEnableRelayExposure(stackbox.id);
   const disable = useDisableRelayExposure(stackbox.id);
   // Once the LAN view is picked it stays; turning the exposure on or off returns to the relay view.
-  const [lanChosen, setLanChosen] = useState(false);
+  const [view, setView] = useAddressView(viewMode, onViewModeChange);
+  const lanChosen = view === "lan";
+  const setLanChosen = (lan: boolean) => setView(lan ? "lan" : "relay");
   const relayExposure = login.data?.relay_exposure;
   const relayState = relayExposureState(relayExposure);
   const relayUrls = relayExposure?.urls ?? {};
@@ -1077,9 +1243,27 @@ export function Endpoints({ stackbox }: { stackbox: Stackbox }) {
     viaRelay && relayUrls[s.key] ? { ...s, url: relayUrls[s.key] } : s,
   );
   const turnOn = (rotate: boolean) =>
-    enable.mutate(rotate, { onSuccess: () => setLanChosen(false) });
+    enable.mutate(rotate, {
+      onSuccess: () => {
+        setLanChosen(false);
+        toast.success(
+          rotate ? "토큰을 재발급했습니다. 이전 주소는 차단됩니다." : "외부 터널을 켰습니다.",
+        );
+      },
+      onError: (error) =>
+        toast.error(
+          `${rotate ? "토큰 재발급" : "외부 터널 켜기"}에 실패했습니다: ${error.message}`,
+        ),
+    });
   const turnOff = () =>
-    disable.mutate(undefined, { onSuccess: () => setLanChosen(false) });
+    disable.mutate(undefined, {
+      onSuccess: () => {
+        setLanChosen(false);
+        toast.success("외부 터널을 껐습니다.");
+      },
+      onError: (error) =>
+        toast.error(`외부 터널 끄기에 실패했습니다: ${error.message}`),
+    });
   const busy = enable.isPending || disable.isPending;
   return (
     <section className="panel endpoints-panel">
@@ -1218,6 +1402,9 @@ export function Endpoints({ stackbox }: { stackbox: Stackbox }) {
                     authUrl={services.find((x) => x.name === "Keystone")?.url}
                     pending={login.isPending}
                     error={login.error}
+                    onRetry={() => {
+                      void login.refetch();
+                    }}
                   />
                 )}
               </div>
@@ -1254,7 +1441,15 @@ const storeIcons: Record<string, React.ReactNode> = {
  * MariaDB and RabbitMQ ship with every stackbox; integrations connect through their published ports.
  * Shares the endpoints query cache with the service panel above.
  */
-export function Datastores({ stackbox }: { stackbox: Stackbox }) {
+export function Datastores({
+  stackbox,
+  viewMode,
+  onViewModeChange,
+}: {
+  stackbox: Stackbox;
+  viewMode?: AddressView;
+  onViewModeChange?: (view: AddressView) => void;
+}) {
   const deployed = stackboxDeployed(stackbox);
   const query = useQuery({
     queryKey: keys.endpoints(stackbox.id),
@@ -1266,7 +1461,9 @@ export function Datastores({ stackbox }: { stackbox: Stackbox }) {
   const relayUrls = query.data?.relay_exposure?.urls ?? {};
   const relayExposed = relayExposureState(query.data?.relay_exposure) === "ready";
   // Relay is the default once exposed; picking LAN sticks for this view.
-  const [lanChosen, setLanChosen] = useState(false);
+  const [view, setView] = useAddressView(viewMode, onViewModeChange);
+  const lanChosen = view === "lan";
+  const setLanChosen = (lan: boolean) => setView(lan ? "lan" : "relay");
   const viaRelay = relayExposed && !lanChosen;
   const tunnelScript = relayUrls["tunnel-script"];
   // Zero-install one-liner: Node 22+ opens MariaDB 3306 and AMQP 5672 locally.
@@ -1485,11 +1682,13 @@ export function HorizonLogin({
   authUrl,
   pending,
   error,
+  onRetry,
 }: {
   credentials?: Record<string, string>;
   authUrl?: string;
   pending: boolean;
   error: unknown;
+  onRetry?: () => void;
 }) {
   const [revealed, setRevealed] = useState(false);
   if (pending)
@@ -1500,6 +1699,14 @@ export function HorizonLogin({
     return (
       <p className="horizon-login-note">
         로그인 정보를 가져오지 못했습니다. 배포가 끝난 뒤 다시 열어 보세요.
+        {onRetry && (
+          <>
+            {" "}
+            <button type="button" className="text-link" onClick={onRetry}>
+              다시 시도
+            </button>
+          </>
+        )}
       </p>
     );
   const username = credentials.OS_USERNAME || "admin";

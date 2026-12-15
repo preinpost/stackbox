@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { makeQueryClient } from "../test-utils";
+import { useState } from "react";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Stackbox, Job } from "../api/client";
@@ -773,4 +774,119 @@ test("the off state does not read cloudflared's status", async () => {
   expect(await screen.findByRole("button", { name: "외부 접속 켜기" })).toBeTruthy();
   expect(calls.some((c) => c.endsWith("/relay"))).toBe(false);
   expect(document.body.textContent).not.toContain("cloudflared");
+});
+
+test("Endpoints and Data stores follow one shared LAN/tunnel view when a parent controls it", async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path.endsWith("/hosts")) return Response.json([]);
+      if (path.endsWith("/endpoints"))
+        return Response.json({
+          services: {},
+          credentials: login,
+          datastores: [mariadb],
+          relay_exposure: {
+            enabled: true,
+            state: "ready",
+            relay_url: dataStoreRelayHost,
+            urls: { ...exposureRelayUrls, ...dataStoreRelayUrls },
+          },
+        });
+      if (path.endsWith("/relay")) return Response.json({ tunnel: null });
+      throw new Error(`unexpected ${path}`);
+    }),
+  );
+  function Shared() {
+    const [view, setView] = useState<"relay" | "lan">("relay");
+    return (
+      <>
+        <Endpoints stackbox={exposureStackbox} viewMode={view} onViewModeChange={setView} />
+        <Datastores stackbox={exposureStackbox} viewMode={view} onViewModeChange={setView} />
+      </>
+    );
+  }
+  render(
+    <QueryClientProvider client={makeQueryClient()}>
+      <Shared />
+    </QueryClientProvider>,
+  );
+  const tunnel = await screen.findAllByRole("button", { name: "외부 터널" });
+  expect(tunnel).toHaveLength(2);
+  expect(tunnel.every((b) => b.getAttribute("aria-pressed") === "true")).toBe(true);
+
+  // Switching in Endpoints moves Data stores too, and the other way round.
+  await user.click(screen.getAllByRole("button", { name: "LAN" })[0]);
+  expect(
+    screen.getAllByRole("button", { name: "LAN" }).map((b) => b.getAttribute("aria-pressed")),
+  ).toEqual(["true", "true"]);
+  await user.click(screen.getAllByRole("button", { name: "외부 터널" })[1]);
+  expect(
+    screen.getAllByRole("button", { name: "외부 터널" }).map((b) => b.getAttribute("aria-pressed")),
+  ).toEqual(["true", "true"]);
+});
+
+test("offers a retry when the Horizon credentials could not be loaded", async () => {
+  const user = userEvent.setup();
+  let attempts = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path.endsWith("/hosts")) return Response.json([]);
+      if (path.endsWith("/endpoints")) {
+        attempts += 1;
+        if (attempts === 1)
+          return Response.json({ error: "boom" }, { status: 500 });
+        return Response.json({
+          services: {},
+          credentials: login,
+          datastores: [],
+          relay_exposure: { enabled: false, state: "off", urls: {} },
+        });
+      }
+      throw new Error(`unexpected ${path}`);
+    }),
+  );
+  renderEndpoints();
+  const retry = await screen.findByRole("button", { name: "다시 시도" });
+  await user.click(retry);
+  expect(await screen.findByText("horizon-secret-value", {}, { timeout: 1000 }).catch(() => null)).toBeNull();
+  await waitFor(() => expect(attempts).toBe(2));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "다시 시도" })).toBeNull());
+});
+
+test("shows the phase a failed stackbox stopped in as failed, in text and not by color alone", () => {
+  const { container } = render(
+    <DeploymentPhases
+      stackbox={{ ...stackbox, status: "failed", phase: "verify", error: "x" }}
+    />,
+  );
+  const items = container.querySelectorAll(".phase-list li");
+  const failed = container.querySelectorAll(".phase-failed");
+  expect(failed).toHaveLength(1);
+  expect(failed[0].textContent).toContain("검증");
+  expect(failed[0].textContent).toContain("실패");
+  expect(failed[0].querySelector("svg")).not.toBeNull();
+  expect(container.querySelectorAll(".phase-current")).toHaveLength(0);
+  // Phases before it finished; none after it did.
+  expect(container.querySelectorAll(".phase-done")).toHaveLength(items.length - 1);
+});
+
+test("folds a finished deployment into a summary and opens running ones", async () => {
+  const user = userEvent.setup();
+  const { rerender } = render(
+    <DeploymentPhases stackbox={{ ...stackbox, status: "ready", phase: "verify" }} collapsible />,
+  );
+  const toggle = screen.getByRole("button", { name: /배포 완료 · 8\/8 단계/ });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  await user.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  rerender(
+    <DeploymentPhases
+      stackbox={{ ...stackbox, status: "deploying", active_job: "j", phase: "deploy" }}
+      collapsible
+    />,
+  );
+  expect(screen.queryByRole("button", { name: /배포 완료/ })).toBeNull();
 });
