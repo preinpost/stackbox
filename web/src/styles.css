@@ -3603,7 +3603,7 @@ html[data-theme="dark"] .phase-current .phase-marker {
 /* Remote host inventory: the list, then one host in detail. */
 .remote-host-grid {
   display: grid;
-  grid-template-columns: 340px minmax(0, 1fr);
+  grid-template-columns: 400px minmax(0, 1fr);
   gap: var(--s4);
   align-items: start;
 }
@@ -3641,13 +3641,21 @@ html[data-theme="dark"] .phase-current .phase-marker {
   background: var(--surface);
   color: var(--ink-2);
 }
-.remote-host-row-text {
+.remote-host-row-body {
   display: grid;
-  gap: 1px;
+  gap: 4px;
   min-width: 0;
   flex: 1;
 }
-.remote-host-row-text strong {
+.remote-host-row-top,
+.remote-host-row-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.remote-host-row-top strong {
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
   font-weight: 620;
@@ -3657,16 +3665,30 @@ html[data-theme="dark"] .phase-current .phase-marker {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.remote-host-row-text code {
+.remote-host-row-top .status-badge {
+  flex-shrink: 0;
+  height: 20px;
+  padding: 0 6px;
+  font-size: var(--fs-2xs);
+}
+.remote-host-row-sub code {
   font-size: var(--fs-2xs);
   color: var(--ink-3);
   min-width: 0;
-  overflow-wrap: anywhere;
-  white-space: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.remote-host-row-sub small {
+  flex-shrink: 0;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .remote-host-row-meter {
-  height: 3px;
-  margin-top: 4px;
+  display: block;
+  height: 4px;
   border-radius: 2px;
   background: var(--surface-3);
   overflow: hidden;
@@ -3675,22 +3697,6 @@ html[data-theme="dark"] .phase-current .phase-marker {
   display: block;
   height: 100%;
   background: var(--accent);
-}
-.remote-host-row-side {
-  display: grid;
-  gap: 3px;
-  justify-items: end;
-  flex-shrink: 0;
-}
-.remote-host-row-side .status-badge {
-  height: 20px;
-  padding: 0 6px;
-  font-size: var(--fs-2xs);
-}
-.remote-host-row-side small {
-  font-size: var(--fs-2xs);
-  color: var(--ink-4);
-  font-variant-numeric: tabular-nums;
 }
 .remote-host-detail {
   padding: 15px 16px 13px;
@@ -7105,4 +7111,46 @@ html[data-theme="dark"] .phase-failed .phase-marker {
 .action-menu .delete-trigger:hover:not(:disabled),
 .action-menu .delete-trigger:focus-visible {
   background: var(--bad-bg);
+}
+
+/* Hosts page: action hierarchy, relay state text, busy reason and inline fix. */
+.host-actions-secondary,
+.host-actions-register {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.host-actions-register {
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+.relay-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+.remote-busy-reason {
+  margin-top: 8px;
+}
+.remote-check-fix {
+  margin-left: 8px;
+  padding: 0 6px;
+  height: 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-2xs);
+  color: var(--accent);
+  background: var(--surface);
+}
+.remote-check-fix:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+@media (max-width: 600px) {
+  .host-actions-register {
+    padding-left: 0;
+    border-left: 0;
+  }
 }

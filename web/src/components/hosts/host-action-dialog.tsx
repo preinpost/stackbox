@@ -50,9 +50,12 @@ export function HostActionDialog({
   host,
   kind,
   disabled,
+  disabledReason,
   stackboxes,
   snapshots = 0,
   coordinatorBuildId,
+  open: openProp,
+  onOpenChange,
   run,
 }: {
   host: RemoteHost;
@@ -63,6 +66,11 @@ export function HostActionDialog({
    * host also imported and older ones. */
   snapshots?: number;
   coordinatorBuildId?: string;
+  /** Optional controlled state, so an inline call to action can open the dialog. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** Why the trigger is disabled. */
+  disabledReason?: string;
   run: (
     purge: boolean,
     deleteSnapshots: boolean,
@@ -70,7 +78,12 @@ export function HostActionDialog({
     allVms: boolean,
   ) => Promise<unknown>;
 }) {
-  const [open, setOpen] = useState(false);
+  const [innerOpen, setInnerOpen] = useState(false);
+  const open = openProp ?? innerOpen;
+  const setOpen = (next: boolean) => {
+    setInnerOpen(next);
+    onOpenChange?.(next);
+  };
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
   const prepare = kind === "prepare";
@@ -101,7 +114,11 @@ export function HostActionDialog({
     >
       <Dialog.Trigger
         render={
-          <Button variant={prepare ? "primary" : "ghost"} disabled={disabled} />
+          <Button
+            variant={prepare ? "primary" : "ghost"}
+            disabled={disabled}
+            title={disabled ? disabledReason : undefined}
+          />
         }
       >
         {prepare ? <Terminal size={16} /> : <Trash2 size={16} />}

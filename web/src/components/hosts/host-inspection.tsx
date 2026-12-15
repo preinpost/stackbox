@@ -96,12 +96,15 @@ export function HostInspection({
   coordinatorBuildId,
   onCheck,
   checkDisabled,
+  onPrepare,
 }: {
   host: RemoteHost;
   stackboxes: number;
   coordinatorBuildId?: string;
   onCheck?: () => void;
   checkDisabled?: boolean;
+  /** Opens the host's environment preparation; the checks that it fixes offer it inline. */
+  onPrepare?: () => void;
 }) {
   const i = host.inspection!;
   // This machine and dial-in hosts run their own agent and prepare their image by hand.
@@ -123,6 +126,7 @@ export function HostInspection({
       label: "PCI passthrough",
       ready: Boolean(i.pci_passthrough_available),
       note: pciPassthroughNote(i),
+      fixable: pciPassthroughNote(i) === "환경 준비 후 다시 점검",
     },
     // msb builds the golden image with the host's first stackbox, so a missing one is not a gap.
     {
@@ -149,6 +153,7 @@ export function HostInspection({
       label: "GPU 커널 기능 (VFIO · mdev)",
       ready: Boolean(gpu?.vfio && gpu?.vfio_mdev),
       pending: gpu ? undefined : "환경 준비 후 확인",
+      fixable: !gpu,
       note: gpu
         ? [gpu.vfio && "VFIO", gpu.vfio_mdev && "mdev"]
             .filter(Boolean)
@@ -194,6 +199,7 @@ export function HostInspection({
     ready: boolean;
     pending?: string;
     note?: string;
+    fixable?: boolean;
   }[] = local ? [...boot, ...kernel] : [...boot, ...kernel, ...agent];
   return (
     <>
@@ -226,6 +232,17 @@ export function HostInspection({
             <span>
               {check.note ??
                 (check.ready ? "확인됨" : (check.pending ?? "확인 필요"))}
+              {!check.ready && check.fixable && onPrepare && (
+                <button
+                  type="button"
+                  className="remote-check-fix"
+                  disabled={checkDisabled}
+                  aria-label={`${check.label} 해결: 준비 대화상자 열기`}
+                  onClick={onPrepare}
+                >
+                  환경 준비 열기
+                </button>
+              )}
             </span>
           </li>
         ))}

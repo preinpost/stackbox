@@ -13,6 +13,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { useState } from "react";
+import { toast } from "../toast";
 import { RelaySettingsDialog } from "../relay-settings";
 import {
   api,
@@ -45,6 +46,13 @@ import { HostJobHistory } from "./host-job-history";
 import { HostActionDialog } from "./host-action-dialog";
 import { RegisterHostForm } from "./register-host-form";
 
+const actionLabel = {
+  check: "점검",
+  prepare: "환경 준비",
+  remove: "등록 해제",
+  purge: "등록 해제",
+} as const;
+
 export function RemoteHostsPage() {
   const hosts = useQuery(hostsQuery());
   const jobs = useQuery(hostJobsQuery());
@@ -54,7 +62,17 @@ export function RemoteHostsPage() {
   const client = useQueryClient();
   const buildId = coordinator.data?.build_id;
   // Unset selects the first host.
-  const [selectedId, setSelectedId] = useState<string>();
+  const [selectedId, setSelectedState] = useState<string | undefined>(
+    () => new URLSearchParams(window.location.search).get("host") ?? undefined,
+  );
+  // Mirror the selection in ?host= so a reload or shared link opens the same host.
+  const setSelectedId = (id: string) => {
+    setSelectedState(id);
+    const url = new URL(window.location.href);
+    url.searchParams.set("host", id);
+    window.history.replaceState(window.history.state, "", url);
+  };
+  const [prepareOpen, setPrepareOpen] = useState(false);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<RemoteHost>();
   const [pending, setPending] = useState(false);
@@ -97,7 +115,19 @@ export function RemoteHostsPage() {
           : kind === "purge"
             ? api.purgeHost(id, snapshots, remoteFiles, allVms)
             : api.unregisterHost(id),
-    onSuccess: refresh,
+    onSuccess: async (_job, vars) => {
+      if (vars.kind === "check" || vars.kind === "prepare")
+        toast.success(
+          `'${vars.id}' ${vars.kind === "check" ? "점검" : "환경 준비"}을 시작했습니다.`,
+        );
+      await refresh();
+    },
+    onError: (e, vars) => {
+      if (vars.kind === "check" || vars.kind === "prepare")
+        toast.error(
+          `'${vars.id}' ${vars.kind === "check" ? "점검" : "환경 준비"}을 시작하지 못했습니다: ${e instanceof Error ? e.message : String(e)}`,
+        );
+    },
   });
   // The registration starts this machine's preparation itself, like a new remote host's.
   const registerLocal = useMutation({
@@ -107,6 +137,11 @@ export function RemoteHostsPage() {
     },
     onSettled: refresh,
   });
+  const busyReason = selected?.active_job
+    ? "진행 중인 작업이 끝나면 인증 변경·점검·환경 준비·등록 해제를 사용할 수 있습니다."
+    : action.isPending
+      ? "요청을 처리하는 동안 호스트 작업을 잠시 사용할 수 없습니다."
+      : undefined;
   const hostJobs =
     jobs.data
       ?.filter((j) => j.host_id === selected?.id)
@@ -122,74 +157,100 @@ export function RemoteHostsPage() {
         description="Stackbox를 실행할 호스트를 등록하고 준비하세요. 로컬 호스트와 원격 서버를 같은 방식으로 관리합니다."
         actions={
           <>
-            <Button onClick={() => void refresh()} disabled={hosts.isFetching}>
-              <RefreshCw size={16} />
-              새로고침
-            </Button>
-            <RelaySettingsDialog hostCount={hosts.data?.length ?? 0} />
-            {hosts.isSuccess && !localRegistered && (
+            <div className="host-actions-secondary">
               <Button
-                disabled={registerLocal.isPending}
-                onClick={() => registerLocal.mutate()}
+                variant="ghost"
+                onClick={() => void refresh()}
+                disabled={hosts.isFetching}
               >
-                {registerLocal.isPending ? (
-                  <LoaderCircle size={16} className="animate-spin" />
-                ) : (
-                  <Monitor size={16} />
-                )}
-                로컬 호스트 등록
+                <RefreshCw size={16} />
+                새로고침
               </Button>
-            )}
-            <RegisterAgentHostDialog
-              onRegistered={async (id) => {
-                setSelectedId(id);
-                await refresh();
-              }}
-            />
-            <Dialog.Root
-              open={open}
-              onOpenChange={(next) => {
-                if (!pending) setOpen(next);
-              }}
+              <RelaySettingsDialog hostCount={hosts.data?.length ?? 0} />
+            </div>
+            <div
+              className="host-actions-register"
+              role="group"
+              aria-label="호스트 등록"
             >
-              <Dialog.Trigger
-                render={<Button variant="primary" />}
-                onClick={() => setEditing(undefined)}
-              >
-                <Plus size={16} />
-                원격 호스트 등록
-              </Dialog.Trigger>
-              {open && (
-                <RegisterHostForm
-                  host={editing}
-                  onPending={setPending}
-                  close={() => setOpen(false)}
-                  onRegistered={async (host) => {
-                    // The registration already started the host's check and preparation.
-                    setSelectedId(host.id);
-                    setError(undefined);
-                    await refresh();
-                  }}
-                />
+              {hosts.isSuccess && !localRegistered && (
+                <Button
+                  disabled={registerLocal.isPending}
+                  onClick={() => registerLocal.mutate()}
+                >
+                  {registerLocal.isPending ? (
+                    <LoaderCircle size={16} className="animate-spin" />
+                  ) : (
+                    <Monitor size={16} />
+                  )}
+                  로컬 호스트 등록
+                </Button>
               )}
-            </Dialog.Root>
+              <RegisterAgentHostDialog
+                onRegistered={async (id) => {
+                  setSelectedId(id);
+                  await refresh();
+                }}
+              />
+              <Dialog.Root
+                open={open}
+                onOpenChange={(next) => {
+                  if (!pending) setOpen(next);
+                }}
+              >
+                <Dialog.Trigger
+                  render={<Button variant="primary" />}
+                  onClick={() => setEditing(undefined)}
+                >
+                  <Plus size={16} />
+                  원격 호스트 등록
+                </Dialog.Trigger>
+                {open && (
+                  <RegisterHostForm
+                    host={editing}
+                    onPending={setPending}
+                    close={() => setOpen(false)}
+                    onRegistered={async (host) => {
+                      // The registration already started the host's check and preparation.
+                      setSelectedId(host.id);
+                      setError(undefined);
+                      await refresh();
+                    }}
+                  />
+                )}
+              </Dialog.Root>
+            </div>
           </>
         }
       />
-      {(hosts.error ||
-        jobs.error ||
-        action.error ||
-        registerLocal.error ||
-        error) && (
+      {hosts.error && (
         <ErrorNotice
-          error={
-            hosts.error ||
-            jobs.error ||
-            action.error ||
-            registerLocal.error ||
-            error
-          }
+          title="호스트 목록을 불러오지 못했습니다"
+          error={hosts.error}
+          retry={() => void hosts.refetch()}
         />
+      )}
+      {jobs.error && (
+        <ErrorNotice
+          title="작업 이력을 불러오지 못했습니다"
+          error={jobs.error}
+          retry={() => void jobs.refetch()}
+        />
+      )}
+      {action.error && (
+        <ErrorNotice
+          title={`호스트 ${actionLabel[action.variables?.kind ?? "check"]}에 실패했습니다`}
+          error={action.error}
+        />
+      )}
+      {registerLocal.error && (
+        <ErrorNotice
+          title="로컬 호스트를 등록하지 못했습니다"
+          error={registerLocal.error}
+        />
+      )}
+      {!!error && (
+        <ErrorNotice title="호스트를 등록하지 못했습니다" error={error} />
       )}
       <div className="remote-host-grid">
         <section
@@ -211,6 +272,7 @@ export function RemoteHostsPage() {
             hosts.data?.map((host) => (
               <button
                 key={host.id}
+                type="button"
                 onClick={() => setSelectedId(host.id)}
                 className={`remote-host-row ${selected?.id === host.id ? "selected" : ""}`}
                 aria-pressed={selected?.id === host.id}
@@ -224,41 +286,50 @@ export function RemoteHostsPage() {
                     <Server size={16} strokeWidth={1.7} />
                   )}
                 </span>
-                <span className="remote-host-row-text">
-                  <strong>{host.id}</strong>
-                  <code>
-                    {host.kind === "local"
-                      ? "로컬"
-                      : host.kind === "agent"
-                        ? host.connected
-                          ? "에이전트 연결됨"
-                          : "에이전트 연결 끊김"
-                        : `${host.address}:${host.port}`}
-                    {host.inspection &&
-                      ` · ${platform(host.inspection.os, host.inspection.arch)}`}
-                    {` · Stackbox ${stackboxCount(host.id)}개`}
-                  </code>
-                  {remoteAgentNeedsUpdate(host) && (
-                    <span className="cellnote">실행기 업데이트 필요</span>
-                  )}
+                <span className="remote-host-row-body">
+                  <span className="remote-host-row-top">
+                    <strong title={host.id}>{host.id}</strong>
+                    {/* A runner that needs an update is the row's state, so it stands in for the badge. */}
+                    {remoteAgentNeedsUpdate(host) ? (
+                      <span className="cellnote">실행기 업데이트 필요</span>
+                    ) : (
+                      <HostStateBadge host={host} />
+                    )}
+                  </span>
+                  <span className="remote-host-row-sub">
+                    <code>
+                      {host.kind === "local"
+                        ? "로컬"
+                        : host.kind === "agent"
+                          ? host.connected
+                            ? "에이전트 연결됨"
+                            : "에이전트 연결 끊김"
+                          : `${host.address}:${host.port}`}
+                      {host.inspection &&
+                        ` · ${platform(host.inspection.os, host.inspection.arch)}`}
+                      {` · Stackbox ${stackboxCount(host.id)}개`}
+                    </code>
+                    {host.capacity && (
+                      <small>
+                        {memory(host.capacity.memory_reserved_mib)} /{" "}
+                        {memory(host.capacity.memory_budget_mib)}
+                      </small>
+                    )}
+                  </span>
                   {host.capacity && (
-                    <span className="remote-host-row-meter" aria-hidden>
+                    <span
+                      className="remote-host-row-meter"
+                      role="meter"
+                      aria-label={`${host.id} 메모리 예약`}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={capacityPercent(host.capacity)}
+                      aria-valuetext={`${memory(host.capacity.memory_reserved_mib)} / ${memory(host.capacity.memory_budget_mib)}`}
+                    >
                       <i
                         style={{ width: `${capacityPercent(host.capacity)}%` }}
                       />
                     </span>
-                  )}
-                </span>
-                <span className="remote-host-row-side">
-                  {/* A runner that needs an update is the row's state, so it stands in for the badge. */}
-                  {!remoteAgentNeedsUpdate(host) && (
-                    <HostStateBadge host={host} />
-                  )}
-                  {host.capacity && (
-                    <small>
-                      {memory(host.capacity.memory_reserved_mib)} /{" "}
-                      {memory(host.capacity.memory_budget_mib)}
-                    </small>
                   )}
                 </span>
               </button>
@@ -371,6 +442,7 @@ export function RemoteHostsPage() {
                 host={selected}
                 stackboxes={stackboxCount(selected.id)}
                 coordinatorBuildId={buildId}
+                onPrepare={() => setPrepareOpen(true)}
                 onCheck={() =>
                   action.mutate({ id: selected.id, kind: "check" })
                 }
@@ -393,6 +465,7 @@ export function RemoteHostsPage() {
               {ssh && (
                 <Button
                   disabled={!!selected.active_job || action.isPending}
+                  title={busyReason}
                   onClick={() => {
                     setEditing(selected);
                     setOpen(true);
@@ -404,6 +477,7 @@ export function RemoteHostsPage() {
               )}
               <Button
                 disabled={!!selected.active_job || action.isPending}
+                title={busyReason}
                 onClick={() =>
                   action.mutate({ id: selected.id, kind: "check" })
                 }
@@ -415,7 +489,10 @@ export function RemoteHostsPage() {
                 key={`${selected.id}-prepare`}
                 host={selected}
                 kind="prepare"
+                open={prepareOpen}
+                onOpenChange={setPrepareOpen}
                 disabled={!!selected.active_job || action.isPending}
+                disabledReason={busyReason}
                 stackboxes={stackboxCount(selected.id)}
                 run={() =>
                   action.mutateAsync({ id: selected.id, kind: "prepare" })
@@ -426,6 +503,7 @@ export function RemoteHostsPage() {
                 host={selected}
                 kind="remove"
                 disabled={!!selected.active_job || action.isPending}
+                disabledReason={busyReason}
                 stackboxes={stackboxCount(selected.id)}
                 snapshots={
                   snapshots.data?.filter((s) =>
@@ -444,6 +522,17 @@ export function RemoteHostsPage() {
                 }
               />
             </div>
+            {selected.active_job && (
+              <div role="status" className="remote-progress">
+                <LoaderCircle size={16} className="animate-spin" />
+                {hostJobs
+                  .find((j) => j.id === selected.active_job)
+                  ?.events.at(-1)?.message ?? "작업 대기 중"}
+              </div>
+            )}
+            {busyReason && (
+              <p className="field-hint remote-busy-reason">{busyReason}</p>
+            )}
             {!hostReady(selected, buildId) && !selected.active_job && (
               <p className="field-hint mt-3">{hostNotice(selected, buildId)}</p>
             )}
@@ -457,14 +546,6 @@ export function RemoteHostsPage() {
                   실행하세요.
                 </p>
               )}
-            {selected.active_job && (
-              <div role="status" className="remote-progress">
-                <LoaderCircle size={16} className="animate-spin" />
-                {hostJobs
-                  .find((j) => j.id === selected.active_job)
-                  ?.events.at(-1)?.message ?? "작업 대기 중"}
-              </div>
-            )}
           </section>
         )}
       </div>
