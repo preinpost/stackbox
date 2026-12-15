@@ -226,6 +226,10 @@ textarea {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
+/* <main> is only focused programmatically (skip link); ring just the keyboard case. */
+main:focus:not(:focus-visible) {
+  outline: none;
+}
 /* The dialog takes focus when it opens; a ring around the whole card reads as a glitch. */
 .modal:focus-visible {
   outline: none;
@@ -642,6 +646,36 @@ html[data-theme="dark"] .nav-item:hover {
   font-size: var(--fs-2xs);
   color: var(--ink-3);
 }
+.host-mini-foot > span {
+  font-variant-numeric: tabular-nums;
+}
+.host-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding: 2px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-xs);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: var(--fs-2xs);
+  font-weight: 550;
+  cursor: pointer;
+}
+.host-retry:hover:not(:disabled) {
+  color: var(--accent);
+}
+.host-retry:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.route-pending {
+  padding: 48px 0;
+  text-align: center;
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
 .host-mini-foot > span,
 .host-mini-foot a {
   white-space: nowrap;
@@ -655,6 +689,9 @@ html[data-theme="dark"] .nav-item:hover {
   list-style: none;
 }
 .host-mini-specs li {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--font-mono);
   font-size: var(--fs-2xs);
   line-height: 1;
@@ -814,7 +851,11 @@ html[data-theme="dark"] .nav-item:hover {
 .breadcrumb .crumb-sep {
   color: var(--ink-4);
 }
+.breadcrumb a {
+  white-space: nowrap;
+}
 .breadcrumb strong {
+  min-width: 0;
   color: var(--ink);
   font-weight: 600;
   overflow: hidden;
@@ -3392,10 +3433,6 @@ html[data-theme="dark"] .phase-current .phase-marker {
   .main-footer {
     margin: 0 14px;
     font-size: var(--fs-sm);
-  }
-  .breadcrumb .crumb-workspace,
-  .breadcrumb .crumb-workspace + .crumb-sep {
-    display: none;
   }
   .page-heading {
     flex-direction: column;

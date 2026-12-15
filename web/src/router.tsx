@@ -6,17 +6,22 @@ import {
   Link,
 } from "@tanstack/react-router";
 import { Shell } from "./components/shell";
-import { ErrorNotice } from "./components/ui";
+import { Compass } from "lucide-react";
+import { EmptyState, ErrorNotice } from "./components/ui";
 
 const root = createRootRoute({
   component: Shell,
   notFoundComponent: () => (
-    <div className="empty-state">
-      <h1>페이지를 찾을 수 없습니다</h1>
-      <Link to="/" className="btn btn-primary">
-        Stackboxes로 돌아가기
-      </Link>
-    </div>
+    <EmptyState
+      icon={<Compass size={22} />}
+      title="페이지를 찾을 수 없습니다"
+      description="주소가 바뀌었거나 존재하지 않는 페이지입니다."
+      action={
+        <Link to="/" className="btn btn-primary">
+          Stackboxes로 돌아가기
+        </Link>
+      }
+    />
   ),
   errorComponent: ({ error, reset }) => (
     <ErrorNotice error={error} retry={reset} />
@@ -59,6 +64,11 @@ const remoteHosts = createRoute({
 export const router = createRouter({
   routeTree: root.addChildren([stackboxes, detail, snapshots, jobs, remoteHosts]),
   defaultPreload: "intent",
+  defaultPendingComponent: () => (
+    <div className="route-pending" role="status" aria-live="polite">
+      불러오는 중…
+    </div>
+  ),
   scrollRestoration: true,
 });
 declare module "@tanstack/react-router" {
