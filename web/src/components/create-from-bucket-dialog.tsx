@@ -24,7 +24,12 @@ import {
 } from "../lib";
 import { bucketLocation } from "./bucket-actions";
 import { Button, ErrorNotice, Loading, Modal, SelectInput } from "./ui";
-import { idPattern, refresh, useDialog } from "./snapshot-dialog-shared";
+import {
+  idPattern,
+  radioGroupKeyDown,
+  refresh,
+  useDialog,
+} from "./snapshot-dialog-shared";
 
 export function CreateFromBucketDialog({
   initialBucket,
@@ -157,6 +162,9 @@ export function CreateFromBucketDialog({
         <CloudDownload size={16} />
         {triggerLabel}
       </Dialog.Trigger>
+      {!buckets.length && (
+        <small className="trigger-hint">S3 버킷을 먼저 등록하세요</small>
+      )}
       <Modal
         title="S3 버킷에서 stackbox 만들기"
         description="메타데이터가 있는 버킷 이미지를 골라 대상 호스트로 바로 내려받고 새 stackbox로 시작합니다."
@@ -218,6 +226,7 @@ export function CreateFromBucketDialog({
                   className="bucket-objects"
                   role="radiogroup"
                   aria-label="사용 가능한 이미지"
+                  onKeyDown={radioGroupKeyDown}
                 >
                   {usableObjects.map((object) => {
                     const summary = archiveSummary(object.metadata);
@@ -227,6 +236,7 @@ export function CreateFromBucketDialog({
                         type="button"
                         role="radio"
                         aria-checked={checked}
+                        tabIndex={checked ? 0 : -1}
                         key={object.key}
                         className={checked ? "selected" : ""}
                         disabled={mutation.isPending}

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Cloud, HardDrive, LoaderCircle, Snowflake } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Cloud, HardDrive, LoaderCircle, Search, Snowflake } from "lucide-react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   activeJob,
   stackboxesQuery,
@@ -25,6 +25,7 @@ import {
   CopyText,
   EmptyState,
   ErrorNotice,
+  Button,
   Loading,
   PageHeading,
   StatusBadge,
@@ -40,15 +41,69 @@ import {
   transferRate,
 } from "../lib";
 
+const statusNames: Record<string, string> = {
+  ready: "Ready",
+  creating: "생성 중",
+  exporting: "내보내는 중",
+  importing: "가져오는 중",
+  failed: "실패",
+};
+const kindFilters = [
+  { value: "template", label: "템플릿" },
+  { value: "deployed", label: "배포 완료" },
+  { value: "predeploy", label: "배포 전 VM" },
+] as const;
+type KindFilter = (typeof kindFilters)[number]["value"];
+const kindOf = (snapshot: Snapshot): KindFilter =>
+  snapshot.template ? "template" : snapshot.deployed ? "deployed" : "predeploy";
+
 /** The mock shows four services and folds the rest into a count. */
 const tagLimit = 4;
 
 export function SnapshotsPage() {
   const snapshots = useQuery(snapshotsQuery());
   const host = useQuery(hostQuery());
-  const sorted = [...(snapshots.data ?? [])].sort(
-    (a, b) => b.created_at - a.created_at,
+  const hosts = useQuery(hostsQuery());
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("all");
+  const [kind, setKind] = useState<"all" | KindFilter>("all");
+  const all = useMemo(
+    () =>
+      [...(snapshots.data ?? [])].sort((a, b) => b.created_at - a.created_at),
+    [snapshots.data],
   );
+  const needle = search.trim().toLowerCase();
+  const matchesSearch = (snapshot: Snapshot) =>
+    !needle ||
+    [
+      snapshot.id,
+      snapshot.source_stackbox,
+      snapshot.release,
+      snapshot.host_id,
+      snapshotOrigin(snapshot, hosts.data),
+      snapshotHost(snapshot),
+    ].some((value) => value?.toLowerCase().includes(needle));
+  // Each chip row counts what the other filters and the search leave, so counts match the list.
+  const statusCounts = new Map<string, number>();
+  const kindCounts = new Map<string, number>();
+  for (const snapshot of all) {
+    if (!matchesSearch(snapshot)) continue;
+    if (kind === "all" || kindOf(snapshot) === kind)
+      statusCounts.set(
+        snapshot.status,
+        (statusCounts.get(snapshot.status) ?? 0) + 1,
+      );
+    if (status === "all" || snapshot.status === status)
+      kindCounts.set(kindOf(snapshot), (kindCounts.get(kindOf(snapshot)) ?? 0) + 1);
+  }
+  const sorted = all.filter(
+    (snapshot) =>
+      matchesSearch(snapshot) &&
+      (status === "all" || snapshot.status === status) &&
+      (kind === "all" || kindOf(snapshot) === kind),
+  );
+  const filtered = Boolean(needle) || status !== "all" || kind !== "all";
+  const statusOptions = [...new Set(all.map((snapshot) => snapshot.status))];
   const archived = sorted.filter((snapshot) => snapshot.archive).length;
   return (
     <>
@@ -85,14 +140,88 @@ export function SnapshotsPage() {
               <Snowflake size={16} />
               모든 스냅샷
             </h2>
-            <span className="count-pill">{sorted.length}</span>
+            <span className="count-pill">
+              {filtered ? `${sorted.length} / ${all.length}` : all.length}
+            </span>
           </div>
           <span className="field-hint">
             복원은 같은 아키텍처의 호스트에서만 가능합니다
           </span>
         </div>
+        {all.length > 0 && (
+          <div className="snap-filters">
+            <div className="search-input">
+              <Search size={16} />
+              <input
+                aria-label="스냅샷 검색"
+                placeholder="스냅샷 ID·원본 stackbox·호스트·릴리스 검색…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <div className="filter-chips" role="group" aria-label="스냅샷 상태 필터">
+              {[
+                { value: "all", label: "전체" },
+                ...statusOptions.map((value) => ({
+                  value,
+                  label: statusNames[value] ?? value,
+                })),
+              ].map((f) => (
+                <button
+                  type="button"
+                  key={f.value}
+                  className="filter-chip"
+                  aria-pressed={status === f.value}
+                  onClick={() => setStatus(f.value)}
+                >
+                  {f.label}{" "}
+                  <span className="chip-count">
+                    {f.value === "all"
+                      ? [...statusCounts.values()].reduce((a, b) => a + b, 0)
+                      : (statusCounts.get(f.value) ?? 0)}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <div className="filter-chips" role="group" aria-label="스냅샷 종류 필터">
+              {[{ value: "all", label: "모든 종류" }, ...kindFilters].map((f) => (
+                <button
+                  type="button"
+                  key={f.value}
+                  className="filter-chip"
+                  aria-pressed={kind === f.value}
+                  onClick={() => setKind(f.value as "all" | KindFilter)}
+                >
+                  {f.label}{" "}
+                  <span className="chip-count">
+                    {f.value === "all"
+                      ? [...kindCounts.values()].reduce((a, b) => a + b, 0)
+                      : (kindCounts.get(f.value) ?? 0)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {snapshots.isPending ? (
           <Loading label="스냅샷을 불러오는 중" />
+        ) : all.length > 0 && !sorted.length ? (
+          <EmptyState
+            icon={<Search size={24} />}
+            title="조건에 맞는 스냅샷이 없습니다"
+            description="검색어나 필터를 바꿔 보세요."
+            action={
+              <Button
+                onClick={() => {
+                  setSearch("");
+                  setStatus("all");
+                  setKind("all");
+                }}
+              >
+                필터 초기화
+              </Button>
+            }
+          />
         ) : !sorted.length ? (
           <EmptyState
             icon={<Snowflake size={24} />}
@@ -289,6 +418,18 @@ export function TransferProgress({ snapshot }: { snapshot: Snapshot }) {
   );
 }
 
+/** Puts a separator only between the parts that exist, never before the first. */
+function joinMeta(parts: ReactNode[]) {
+  return parts
+    .filter(Boolean)
+    .map((part, index) => (
+      <Fragment key={index}>
+        {index > 0 && <span className="sep">·</span>}
+        {part}
+      </Fragment>
+    ));
+}
+
 function SnapshotRow({
   snapshot,
   localArch,
@@ -415,20 +556,26 @@ function SnapshotRow({
         {snapshot.archive && (
           <div className="snap-archive">
             <HardDrive size={14} />
-            <code>{snapshot.archive.path}</code>
-            <span>· {bytes(snapshot.archive.size_bytes)}</span>
-            <span>
-              ·{" "}
-              {snapshot.archive.bucket
-                ? `S3(${snapshot.archive.bucket})에 올림`
-                : "내보낸 파일"}
-            </span>
-            <span>· {dateTime(snapshot.archive.exported_at)}</span>
-            <CopyText
-              value={snapshot.archive.path}
-              hideValue
-              name="아카이브 경로"
-            />
+            <span className="snap-archive-label">아카이브</span>
+            {joinMeta([
+              snapshot.archive.path ? (
+                <code key="path">{snapshot.archive.path}</code>
+              ) : null,
+              <span key="size">{bytes(snapshot.archive.size_bytes)}</span>,
+              <span key="where">
+                {snapshot.archive.bucket
+                  ? `S3(${snapshot.archive.bucket})에 올림`
+                  : "내보낸 파일"}
+              </span>,
+              <span key="at">{dateTime(snapshot.archive.exported_at)}</span>,
+            ])}
+            {snapshot.archive.path && (
+              <CopyText
+                value={snapshot.archive.path}
+                hideValue
+                name="아카이브 경로"
+              />
+            )}
           </div>
         )}
         {snapshot.error && <p className="job-error">{snapshot.error}</p>}
@@ -441,7 +588,9 @@ function SnapshotRow({
           />
         )}
         <ExportSnapshotDialog snapshot={snapshot} />
-        <DeleteSnapshotDialog snapshot={snapshot} />
+        <span className="snap-actions-danger">
+          <DeleteSnapshotDialog snapshot={snapshot} />
+        </span>
       </div>
     </article>
   );

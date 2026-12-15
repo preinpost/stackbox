@@ -70,10 +70,41 @@ import {
   type HistoryFilters,
 } from "./jobs-model";
 
+const defaultFilters: HistoryFilters = {
+  search: "",
+  status: "all",
+  kind: "all",
+  days: "all",
+};
+/** The job named by `?job=`, so a reload or a shared link reopens the same detail drawer. */
+function readJobParam() {
+  if (typeof window === "undefined") return null;
+  return new URLSearchParams(window.location.search).get("job");
+}
+function writeJobParam(id: string | null) {
+  const params = new URLSearchParams(window.location.search);
+  if (id) params.set("job", id);
+  else params.delete("job");
+  const query = params.toString();
+  const url = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
+  if (url !== `${window.location.pathname}${window.location.search}${window.location.hash}`)
+    window.history.replaceState(window.history.state, "", url);
+}
+
+type WorkspaceView = { filters: HistoryFilters; grouped: boolean };
+const defaultView: WorkspaceView = { filters: defaultFilters, grouped: true };
+
 export function JobsMonitor() {
   const jobs = useQuery(jobsQuery());
   const hostJobs = useQuery(hostJobsQuery());
   const [scope, setScope] = useState("stackbox");
+  // Filters live here, not in the tab panels, so switching tabs and back keeps them.
+  const [views, setViews] = useState<Record<"stackbox" | "host", WorkspaceView>>({
+    stackbox: defaultView,
+    host: defaultView,
+  });
+  const setView = (key: "stackbox" | "host") => (next: WorkspaceView) =>
+    setViews((previous) => ({ ...previous, [key]: next }));
   const stackboxActivity = useMemo<Activity[]>(
     () => (jobs.data ?? []).map((job) => ({ scope: "stackbox", job })),
     [jobs.data],
@@ -91,7 +122,10 @@ export function JobsMonitor() {
       />
       <Tabs.Root
         value={scope}
-        onValueChange={(value) => setScope(String(value))}
+        onValueChange={(value) => {
+          writeJobParam(null);
+          setScope(String(value));
+        }}
       >
         <Tabs.List className="tabs-list jobs-scope" aria-label="작업 범위">
           <Tabs.Tab value="stackbox" className="tab">
@@ -112,6 +146,8 @@ export function JobsMonitor() {
         <Tabs.Panel value="stackbox" className="tab-panel">
           <JobWorkspace
             scope="stackbox"
+            view={views.stackbox}
+            onView={setView("stackbox")}
             activities={stackboxActivity}
             pending={jobs.isPending}
             error={jobs.error}
@@ -121,6 +157,8 @@ export function JobsMonitor() {
         <Tabs.Panel value="host" className="tab-panel">
           <JobWorkspace
             scope="host"
+            view={views.host}
+            onView={setView("host")}
             activities={hostActivity}
             pending={hostJobs.isPending}
             error={hostJobs.error}
@@ -158,28 +196,32 @@ function JobGlyph({ activity }: { activity: Activity }) {
   return <Icon size={15} />;
 }
 
-const defaultFilters: HistoryFilters = {
-  search: "",
-  status: "all",
-  kind: "all",
-  days: "all",
-};
 function JobWorkspace({
   scope,
+  view,
+  onView,
   activities,
   pending,
   error,
   retry,
 }: {
   scope: "stackbox" | "host";
+  view: WorkspaceView;
+  onView: (view: WorkspaceView) => void;
   activities: Activity[];
   pending: boolean;
   error: unknown;
   retry: () => void;
 }) {
-  const [filters, setFilters] = useState(defaultFilters);
-  const [grouped, setGrouped] = useState(true);
-  const [selected, setSelected] = useState<Activity | null>(null);
+  const { filters, grouped } = view;
+  const setFilters = (next: HistoryFilters) =>
+    onView({ ...view, filters: next });
+  const setGrouped = (next: boolean) => onView({ ...view, grouped: next });
+  const [selectedId, setSelectedId] = useState<string | null>(readJobParam);
+  const setSelected = (activity: Activity | null) => {
+    setSelectedId(activity?.job.id ?? null);
+    writeJobParam(activity?.job.id ?? null);
+  };
   const [now, setNow] = useState(() => Date.now() / 1000);
   const running = activities
     .filter((a) => activeJob(a.job))
@@ -191,9 +233,9 @@ function JobWorkspace({
     return () => clearInterval(tick);
   }, [hasRunning]);
   // Keep an open detail panel current as query polling advances the job.
-  const current =
-    selected &&
-    (activities.find((a) => a.job.id === selected.job.id) ?? selected);
+  const current = selectedId
+    ? activities.find((a) => a.job.id === selectedId)
+    : undefined;
   const data = useMemo(
     () => historyRows(activities, filters, grouped, Date.now() / 1000),
     [activities, filters, grouped],
@@ -203,7 +245,7 @@ function JobWorkspace({
     0,
   );
   const setFilter = (key: keyof HistoryFilters, value: string) =>
-    setFilters((previous) => ({ ...previous, [key]: value }));
+    setFilters({ ...filters, [key]: value });
   if (pending) return <Loading label="작업을 불러오는 중" />;
   if (error) return <ErrorNotice error={error} retry={retry} />;
   return (
@@ -247,7 +289,7 @@ function JobWorkspace({
                   ) : (
                     <LoaderCircle size={14} className="animate-spin" />
                   )}
-                  <code>{activityStep(a)}</code>
+                  <span className="jobs-step-text">{activityStep(a)}</span>
                   <ArrowRight size={15} />
                 </div>
                 {a.scope === "stackbox" &&
@@ -738,14 +780,27 @@ function ActivityDetail({
                 <ArrowRight size={16} />
               </Link>
             ) : stackbox && stackbox.status !== "deleted" ? (
-              <Link
-                to="/stackboxes/$stackboxId"
-                params={{ stackboxId: a.job.stackbox_id }}
-                className="btn btn-default"
-              >
-                Stackbox 상세로 이동
-                <ArrowRight size={16} />
-              </Link>
+              <div className="job-drawer-links">
+                <Link
+                  to="/stackboxes/$stackboxId"
+                  params={{ stackboxId: a.job.stackbox_id }}
+                  className="btn btn-default"
+                >
+                  Stackbox 상세로 이동
+                  <ArrowRight size={16} />
+                </Link>
+                {a.job.status === "failed" && (
+                  <Link
+                    to="/stackboxes/$stackboxId"
+                    params={{ stackboxId: a.job.stackbox_id }}
+                    search={{ tab: "logs" }}
+                    className="btn btn-default"
+                  >
+                    <Terminal size={16} />
+                    로그 보기
+                  </Link>
+                )}
+              </div>
             ) : (
               <span className="muted">
                 {stackboxes.isPending
@@ -819,7 +874,7 @@ function StackboxJobLog({
           {entries.map((entry) => (
             <Fragment key={entry.id}>
               <span className="muted">
-                {new Date(entry.timestamp * 1000).toLocaleTimeString("en-GB")}
+                {new Date(entry.timestamp * 1000).toLocaleTimeString("ko-KR", { hour12: false })}
                 {entry.phase ? ` [${entry.phase}]` : ""}
               </span>{" "}
               {entry.message.trimEnd()}

@@ -7154,3 +7154,120 @@ html[data-theme="dark"] .phase-failed .phase-marker {
     border-left: 0;
   }
 }
+
+/* Round 8: snapshots search/filters, copy safety, bucket reasons; jobs polish. */
+.snap-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  padding: 10px 15px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.snap-filters .search-input {
+  height: 32px;
+  flex: 1 1 260px;
+  max-width: 340px;
+}
+.snap-filters .search-input input {
+  width: 100%;
+  min-width: 0;
+  font-size: var(--fs-xs);
+}
+.snap-archive-label {
+  font-weight: 550;
+  color: var(--ink-2);
+}
+.snap-archive .sep {
+  color: var(--ink-4);
+}
+.snap-actions-danger {
+  display: inline-flex;
+  margin-left: 6px;
+  padding-left: 6px;
+  border-left: 1px solid var(--line);
+}
+.snap-actions-danger .delete-trigger {
+  color: var(--bad);
+}
+.snapshot-copies {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+}
+.snapshot-copies-label {
+  font-weight: 550;
+}
+.snapshot-host b {
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.snapshot-host-meta {
+  font-family: var(--font-sans);
+  font-size: var(--fs-2xs);
+  color: var(--ink-4);
+}
+.snapshot-copy-remove {
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  margin: -4px -6px -4px 0;
+}
+.snapshot-copy-confirm {
+  display: inline-flex;
+  gap: 4px;
+  margin: -2px -4px -2px 0;
+}
+.snapshot-copy-confirm button {
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-xs);
+  font-family: var(--font-sans);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+}
+.snapshot-copy-yes {
+  color: var(--bad);
+  background: var(--bad-bg);
+}
+.snapshot-copy-cancel {
+  color: var(--ink-3);
+}
+.bucket-inuse {
+  align-self: center;
+}
+.trigger-hint {
+  font-size: var(--fs-2xs);
+  color: var(--ink-3);
+}
+.jobs-step-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+}
+.jobs-live-grid > .jobs-live-card:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+.jobs-table {
+  table-layout: auto;
+}
+.jobs-table .jobs-target {
+  min-width: 0;
+}
+.jobs-result {
+  max-width: clamp(160px, 24vw, 330px);
+}
+.job-drawer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
