@@ -36,7 +36,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   activeJob,
   ApiError,
@@ -113,6 +113,23 @@ export function JobsMonitor() {
     () => (hostJobs.data ?? []).map((job) => ({ scope: "host", job })),
     [hostJobs.data],
   );
+  // A `?job=` link to a host job opens the host tab, once, when its list arrives.
+  const deepLinked = useRef(false);
+  useEffect(() => {
+    if (deepLinked.current) return;
+    const id = readJobParam();
+    if (!id) {
+      deepLinked.current = true;
+      return;
+    }
+    if (!jobs.data || !hostJobs.data) return;
+    deepLinked.current = true;
+    if (
+      !jobs.data.some((job) => job.id === id) &&
+      hostJobs.data.some((job) => job.id === id)
+    )
+      setScope("host");
+  }, [jobs.data, hostJobs.data]);
   return (
     <>
       <PageHeading

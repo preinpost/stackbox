@@ -160,6 +160,7 @@ export function SnapshotsPage() {
               />
             </div>
             <div className="filter-chips" role="group" aria-label="스냅샷 상태 필터">
+              <span className="filter-group-label" aria-hidden="true">상태</span>
               {[
                 { value: "all", label: "전체" },
                 ...statusOptions.map((value) => ({
@@ -184,6 +185,7 @@ export function SnapshotsPage() {
               ))}
             </div>
             <div className="filter-chips" role="group" aria-label="스냅샷 종류 필터">
+              <span className="filter-group-label" aria-hidden="true">종류</span>
               {[{ value: "all", label: "모든 종류" }, ...kindFilters].map((f) => (
                 <button
                   type="button"

@@ -187,6 +187,29 @@ test("keeps host work in its own tab and exposes host event details", async () =
   );
 });
 
+test("opens the host tab and drawer for a ?job= link to a host job", async () => {
+  window.history.replaceState(null, "", "/?job=host-job");
+  setup(
+    [job("stackbox", "stackbox-only", "succeeded")],
+    [
+      {
+        id: "host-job",
+        host_id: "remote01",
+        kind: "check",
+        status: "running",
+        created_at: now - 30,
+        events: [{ at: now - 10, message: "SSH 연결 확인 중" }],
+      },
+    ],
+  );
+  const dialog = await screen.findByRole("dialog");
+  expect(
+    screen.getByRole("tab", { name: /호스트 작업/, hidden: true }).getAttribute("aria-selected"),
+  ).toBe("true");
+  expect(within(dialog).getByText("host-job")).toBeTruthy();
+  window.history.replaceState(null, "", "/");
+});
+
 test("paginates twenty groups, preserves the page during polling, resets on search and shows zero results", async () => {
   const data = Array.from({ length: 25 }, (_, i) =>
     job("id-" + i, "stackbox-" + String(i).padStart(2, "0"), "succeeded", now - i),

@@ -478,7 +478,7 @@ export function StackboxesPage() {
             <Search size={16} />
             <input
               aria-label="Stackbox 검색"
-              placeholder="이름·담당자·호스트·릴리스·서비스 검색…"
+              placeholder="이름·담당자·호스트·서비스 검색"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />

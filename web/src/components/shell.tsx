@@ -15,6 +15,7 @@ import {
   Snowflake,
   Sun,
   Terminal,
+  X,
 } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import {
@@ -151,6 +152,14 @@ export function Shell() {
             stackbox<span className="brand-period">.</span>
           </span>
         </Link>
+        <button
+          type="button"
+          className="icon-button sidebar-close"
+          aria-label="메뉴 닫기"
+          onClick={() => setMenuOpen(false)}
+        >
+          <X size={18} />
+        </button>
         <div className="workspace">
           <span className="workspace-avatar">
             <Terminal size={16} />

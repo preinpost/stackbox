@@ -906,8 +906,11 @@ function MultiNodeTopology({ stackbox, job }: { stackbox: Stackbox; job?: Job })
           VM topology
         </h2>
         <span className="topology-network">
-          {`mgmt 10.254.0.0/24 · tenant VLAN · VM ${specs.length + (pending ? 1 : 0)}대`}
-          {pending && " · 1대 생성 중"}
+          <span>mgmt 10.254.0.0/24 · tenant VLAN</span>
+          <span>
+            {` · VM ${specs.length + (pending ? 1 : 0)}대`}
+            {pending && " · 1대 생성 중"}
+          </span>
         </span>
       </div>
       <div className="topology-graph">

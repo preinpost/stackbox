@@ -713,6 +713,7 @@ function IdOwnerFields({
           onValueChange={setName}
           className="input font-mono"
           placeholder="dev-openstack"
+          autoFocus
           required
           minLength={1}
           maxLength={48}

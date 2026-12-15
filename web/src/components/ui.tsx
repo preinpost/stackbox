@@ -295,7 +295,7 @@ export function CopyText({
       type="button"
       className={`copy-text ${hideValue ? "copy-only" : ""}`}
       title={copied ? "복사됨" : state === "failed" ? "복사하지 못했습니다" : "클릭해서 복사"}
-      aria-label={`${name ?? label ?? (hideValue ? "값" : value)} 복사`}
+      aria-label={`${subject} 복사`}
       onClick={async (event) => {
         const target = event.currentTarget;
         try {

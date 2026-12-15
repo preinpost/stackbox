@@ -156,6 +156,26 @@ test("clicking the shade closes the drawer and restores focus to the toggle", as
   client.clear();
 });
 
+test("the drawer has its own close button that restores focus to the toggle", async () => {
+  const user = userEvent.setup();
+  const { client, container } = await mount("/");
+  await user.click(screen.getByRole("button", { name: "메뉴 열기" }));
+  const close = container
+    .querySelector("#workspace-navigation")!
+    .querySelector<HTMLButtonElement>(".sidebar-close")!;
+  expect(close.getAttribute("type")).toBe("button");
+  expect(close.getAttribute("aria-label")).toBe("메뉴 닫기");
+  await user.click(close);
+  expect(container.querySelector(".main-layout")?.hasAttribute("inert")).toBe(
+    false,
+  );
+  expect(container.querySelector(".sidebar-shade")).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "메뉴 열기" }),
+  );
+  client.clear();
+});
+
 test("host mini card offers a retry when hosts fail to load", async () => {
   const user = userEvent.setup();
   const fetchMock = vi.fn(async () => Response.json({ error: "down" }, { status: 400 }));
