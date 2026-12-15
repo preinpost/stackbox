@@ -10623,3 +10623,25 @@ async fn a_third_concurrent_ssh_discovery_request_gets_429() {
     }
     held.abort();
 }
+
+/// The 404 body is this text, so the lookups that name a missing record keep their wording.
+#[tokio::test]
+async fn missing_records_are_named_in_their_not_found_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = open_with(options(dir.path()), Arc::new(Fake::default())).await;
+    for (error, text) in [
+        (
+            manager.get("nope").unwrap_err(),
+            "stackbox 'nope' not found",
+        ),
+        (
+            manager.snapshot("nope").unwrap_err(),
+            "snapshot 'nope' not found",
+        ),
+        (manager.host("nope").unwrap_err(), "host 'nope' not found"),
+        (manager.job("nope").unwrap_err(), "job 'nope' not found"),
+    ] {
+        assert!(error.is::<NotFound>(), "{error:#}");
+        assert_eq!(error.to_string(), text);
+    }
+}
