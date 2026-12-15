@@ -204,7 +204,7 @@ export function SelectInput<T extends string>({
         </Select.Icon>
       </Select.Trigger>
       <Select.Portal>
-        <Select.Positioner sideOffset={6} className="z-[80]">
+        <Select.Positioner sideOffset={6} className="z-[var(--z-popover)]">
           <Select.Popup className="select-popup">
             <Select.List>
               {items.map((item) => (

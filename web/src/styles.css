@@ -1,9 +1,11 @@
 @import "tailwindcss";
 @theme {
   --font-sans:
-    "Inter", "Pretendard Variable", -apple-system, BlinkMacSystemFont,
-    "Segoe UI", sans-serif;
-  --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont,
+    "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  --font-mono:
+    ui-monospace, "SF Mono", SFMono-Regular, Menlo, "JetBrains Mono", Consolas,
+    monospace;
   --color-stackbox-50: #eef7f2;
   --color-stackbox-600: #117653;
   --color-stackbox-700: #0e6547;
@@ -26,13 +28,22 @@
   /* 16px root: the rem-based Tailwind utilities grow with the type tokens below. */
   font-size: 16px;
 
-  /* type */
-  --font-sans:
-    "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont,
-    "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
-  --font-mono:
-    ui-monospace, "SF Mono", SFMono-Regular, Menlo, "JetBrains Mono", Consolas,
-    monospace;
+  /* z-index scale: one ladder, no ties between layers */
+  --z-base: 1;
+  --z-topbar: 40;
+  --z-menu: 50;
+  --z-shade: 55;
+  --z-sidebar: 60;
+  --z-modal-backdrop: 70;
+  --z-modal: 71;
+  --z-popover: 80;
+  --z-toast: 90;
+  --z-skip: 200;
+
+  /* overlays */
+  --backdrop: rgb(10 16 12 / 0.5);
+  --shade: rgb(8 14 10 / 0.42);
+
   --fs-2xs: 14px;
   --fs-xs: 14.5px;
   --fs-sm: 15.5px;
@@ -75,7 +86,8 @@
   --ink: #191d1b;
   --ink-2: #454e49;
   --ink-3: #656e68;
-  --ink-4: #626b65;
+  --ink-4: var(--ink-3); /* alias: captions share ink-3; inputs use --ink-placeholder */
+  --ink-placeholder: #78817b;
   --line: #e2e5de;
   --line-2: #d2d6ce;
   --line-strong: #b7beb5;
@@ -107,6 +119,7 @@
   --idle-line: #dbded7;
 
   --ring: #0f7a53;
+  --focus-ring: 0 0 0 3px rgb(15 122 83 / 0.32);
   --selection: #d6ebdf;
 
   --shadow-1: 0 1px 2px rgb(22 32 25 / 0.045);
@@ -129,7 +142,8 @@ html[data-theme="dark"] {
   --ink: #e8ece6;
   --ink-2: #b4bcb5;
   --ink-3: #89928b;
-  --ink-4: #8c968e;
+  --ink-4: var(--ink-3);
+  --ink-placeholder: #7a847c;
   --line: #272e28;
   --line-2: #343c35;
   --line-strong: #4a544c;
@@ -156,6 +170,9 @@ html[data-theme="dark"] {
   --idle-bg: #1c211d;
   --idle-line: #2e352f;
   --ring: #5ccc9b;
+  --focus-ring: 0 0 0 3px rgb(92 204 155 / 0.45);
+  --backdrop: rgb(0 0 0 / 0.65);
+  --shade: rgb(0 0 0 / 0.55);
   --selection: #24402f;
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-2: 0 14px 34px -16px rgb(0 0 0 / 0.7), 0 2px 6px rgb(0 0 0 / 0.3);
@@ -218,7 +235,7 @@ textarea {
 }
 .skip-link {
   position: fixed;
-  z-index: 200;
+  z-index: var(--z-skip);
   top: -100px;
   left: 16px;
   padding: 10px 16px;
@@ -352,7 +369,7 @@ html[data-theme="dark"] .btn-primary svg {
 .sidebar {
   position: fixed;
   inset: 0 auto 0 0;
-  z-index: 60;
+  z-index: var(--z-sidebar);
   width: 272px;
   flex: 0 0 272px;
   display: flex;
@@ -738,7 +755,7 @@ html[data-theme="dark"] .nav-item:hover {
 .topbar {
   position: sticky;
   top: 0;
-  z-index: 40;
+  z-index: var(--z-topbar);
   display: flex;
   align-items: center;
   gap: var(--s4);
@@ -1028,7 +1045,7 @@ h2 {
 }
 .search-input:focus-within {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: var(--focus-ring);
   outline: 0;
 }
 .search-input input {
@@ -1039,7 +1056,7 @@ h2 {
   background: transparent;
 }
 .search-input input::placeholder {
-  color: var(--ink-4);
+  color: var(--ink-placeholder);
 }
 .select-trigger {
   display: flex;
@@ -1067,7 +1084,7 @@ h2 {
 }
 .select-trigger[data-popup-open] {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: var(--focus-ring);
 }
 /* One line whatever the label: a wrapping label makes neighbouring selects differ in height. */
 .select-trigger > span:first-child {
@@ -1364,7 +1381,7 @@ h2 {
   background: var(--surface);
   color: var(--ink-3);
   box-shadow: var(--shadow-1);
-  z-index: 1;
+  z-index: var(--z-base);
 }
 .main-node {
   width: 68px;
@@ -1668,13 +1685,10 @@ html[data-theme="dark"] .main-node i {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgb(10 16 12 / 0.5);
+  background: var(--backdrop);
   backdrop-filter: blur(3px);
-  z-index: 60;
+  z-index: var(--z-modal-backdrop);
   transition: opacity 0.15s;
-}
-html[data-theme="dark"] .modal-backdrop {
-  background: rgb(0 0 0 / 0.65);
 }
 /* Anchored to the top: a dialog whose content grows while the user types stays put. */
 .modal-viewport {
@@ -1687,7 +1701,7 @@ html[data-theme="dark"] .modal-backdrop {
   justify-content: center;
   padding: var(--modal-gutter-top) 25px var(--modal-gutter-bottom);
   overflow-y: auto;
-  z-index: 61;
+  z-index: var(--z-modal);
 }
 .modal {
   display: flex;
@@ -1697,6 +1711,9 @@ html[data-theme="dark"] .modal-backdrop {
   /* Never taller than the viewport: the body scrolls, the actions stay in view. */
   max-height: calc(
     100vh - var(--modal-gutter-top, 25px) - var(--modal-gutter-bottom, 25px)
+  );
+  max-height: calc(
+    100dvh - var(--modal-gutter-top, 25px) - var(--modal-gutter-bottom, 25px)
   );
   margin: 0 auto;
   background: var(--surface);
@@ -1874,12 +1891,12 @@ html[data-theme="dark"] .modal-backdrop {
   border-color: var(--line-strong);
 }
 .input::placeholder {
-  color: var(--ink-4);
+  color: var(--ink-placeholder);
 }
 .input:focus {
   outline: 0;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: var(--focus-ring);
 }
 .field small,
 .field-hint {
@@ -3309,8 +3326,8 @@ html[data-theme="dark"] .phase-current .phase-marker {
   .sidebar-shade {
     position: fixed;
     inset: 0;
-    z-index: 55;
-    background: rgb(8 14 10 / 0.42);
+    z-index: var(--z-shade);
+    background: var(--shade);
     border: 0;
   }
   .main-layout {
@@ -4836,7 +4853,7 @@ html[data-theme="dark"] .phase-current .phase-marker {
 .job-drawer-viewport {
   position: fixed;
   inset: 0;
-  z-index: 61;
+  z-index: var(--z-modal);
   display: flex;
   justify-content: flex-end;
 }
@@ -5468,8 +5485,9 @@ html[data-theme="dark"] .phase-current .phase-marker {
   padding: 0 12px;
 }
 .input-affix:focus-within {
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
+  outline: 0;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
 }
 .input-affix input {
   flex: 1;
@@ -5481,7 +5499,7 @@ html[data-theme="dark"] .phase-current .phase-marker {
   color: inherit;
 }
 .input-affix input::placeholder {
-  color: var(--ink-4);
+  color: var(--ink-placeholder);
 }
 .input-affix > span {
   flex-shrink: 0;
@@ -5829,7 +5847,7 @@ html[data-theme="dark"] .phase-current .phase-marker {
 .relay-mode:has([data-checked]) {
   border-color: var(--accent);
   background: var(--accent-soft);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: var(--focus-ring);
 }
 .relay-mode:has([data-disabled]) {
   cursor: not-allowed;
@@ -6014,7 +6032,7 @@ html[data-theme="dark"] .phase-current .phase-marker {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  z-index: 40;
+  z-index: var(--z-menu);
   display: grid;
   gap: 2px;
   min-width: 228px;
@@ -6284,7 +6302,7 @@ html[data-theme="dark"] .phase-current .phase-marker {
 }
 .remote-pci-banner.tone-accent {
   color: var(--accent);
-  background: var(--accent-bg, var(--ok-bg));
+  background: var(--accent-soft);
   border-color: var(--accent-line);
 }
 .remote-pci-check {
@@ -6304,9 +6322,9 @@ html[data-theme="dark"] .phase-current .phase-marker {
   gap: 8px;
   margin: 14px 14px 12px;
   padding: 10px 12px;
-  border: 1px solid var(--line, #e4e4e7);
+  border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--paper-2, #fafaf9);
+  background: var(--surface-2);
 }
 .relay-exposure-row {
   display: flex;
@@ -6326,9 +6344,9 @@ html[data-theme="dark"] .phase-current .phase-marker {
 .relay-view-toggle {
   display: inline-flex;
   padding: 2px;
-  border: 1px solid var(--line, #e4e4e7);
+  border: 1px solid var(--line);
   border-radius: 7px;
-  background: var(--paper, #fff);
+  background: var(--surface);
 }
 .relay-view-toggle button {
   min-width: 56px;
@@ -6342,8 +6360,8 @@ html[data-theme="dark"] .phase-current .phase-marker {
   cursor: pointer;
 }
 .relay-view-toggle button[aria-pressed="true"] {
-  background: var(--color-stackbox-600, #117653);
-  color: #fff;
+  background: var(--accent);
+  color: var(--accent-on);
 }
 
 /* Data stores: LAN | Relay toggle in the header, relay tunnel commands and console link */
@@ -6421,7 +6439,7 @@ html[data-theme="dark"] .phase-current .phase-marker {
   gap: 6px;
   flex: 1 1 280px;
   margin: 0;
-  color: var(--ink-2, #3f3f46);
+  color: var(--ink-2);
   font-size: var(--fs-xs);
   font-weight: 600;
 }
@@ -6438,7 +6456,7 @@ html[data-theme="dark"] .phase-current .phase-marker {
   margin: 0 0 20px;
 }
 .relay-exposure-error {
-  color: var(--danger, #b42318);
+  color: var(--bad);
   font-weight: 600;
 }
 .endpoints-panel {
