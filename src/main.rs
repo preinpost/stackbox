@@ -1078,3 +1078,170 @@ fn parse_placement(value: &str) -> Result<(String, String), String> {
         .map(|(node, host)| (node.to_owned(), host.to_owned()))
         .ok_or_else(|| "expected compute-<n>=<host id>".into())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Cli {
+        Cli::try_parse_from(std::iter::once("stackbox").chain(args.iter().copied()))
+            .unwrap_or_else(|error| panic!("{args:?} did not parse: {error}"))
+    }
+
+    #[test]
+    fn the_clap_definition_is_consistent() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn global_flags_and_plain_commands_parse() {
+        let cli = parse(&[
+            "--state-dir",
+            "/tmp/s",
+            "--memory-budget-mib",
+            "512",
+            "list",
+            "--json",
+        ]);
+        assert_eq!(cli.state_dir, Some(PathBuf::from("/tmp/s")));
+        assert_eq!(cli.memory_budget_mib, Some(512));
+        assert!(matches!(cli.command, Command::List { json: true }));
+        assert!(matches!(parse(&["openapi"]).command, Command::Openapi));
+        assert!(matches!(
+            parse(&["golden", "--check"]).command,
+            Command::Golden { check: true }
+        ));
+    }
+
+    #[test]
+    fn serve_binds_loopback_by_default() {
+        match parse(&["serve"]).command {
+            Command::Serve { bind, public_bind } => {
+                assert_eq!(bind, "127.0.0.1:10010".parse().unwrap());
+                assert_eq!(public_bind, "127.0.0.1".parse::<IpAddr>().unwrap());
+            }
+            _ => panic!("expected serve"),
+        }
+        assert!(matches!(
+            parse(&["serve", "--bind", "0.0.0.0:1", "--public-bind", "10.0.0.1"]).command,
+            Command::Serve { .. }
+        ));
+    }
+
+    #[test]
+    fn create_without_release_keeps_its_flags() {
+        match parse(&[
+            "create",
+            "x",
+            "--host-id",
+            "h",
+            "--computes",
+            "2",
+            "--place",
+            "compute-1=h2",
+            "--pci",
+            "0000:01:00.0",
+        ])
+        .command
+        {
+            Command::Create {
+                id,
+                host_id,
+                computes,
+                snapshot,
+                placement,
+                by_release,
+                ..
+            } => {
+                assert_eq!((id.as_str(), host_id.as_str(), computes), ("x", "h", 2));
+                assert!(snapshot.is_none());
+                assert_eq!(placement, [("compute-1".to_owned(), "h2".to_owned())]);
+                assert!(by_release.release.is_none());
+                assert_eq!(by_release.pci.pci, ["0000:01:00.0"]);
+            }
+            _ => panic!("expected create"),
+        }
+    }
+
+    #[test]
+    fn create_by_release_takes_its_options() {
+        match parse(&[
+            "create",
+            "x",
+            "--host-id",
+            "h",
+            "--release",
+            "2025.1",
+            "--dry-run",
+            "--compute-host",
+            "h2",
+        ])
+        .command
+        {
+            Command::Create { by_release, .. } => {
+                assert_eq!(by_release.release.as_deref(), Some("2025.1"));
+                assert!(by_release.dry_run);
+                assert_eq!(by_release.compute_hosts, ["h2"]);
+            }
+            _ => panic!("expected create"),
+        }
+    }
+
+    #[test]
+    fn host_snapshot_and_agent_subcommands_parse() {
+        assert!(matches!(
+            parse(&["host", "local"]).command,
+            Command::Host(HostCommand::Local { id }) if id == "local"
+        ));
+        assert!(matches!(
+            parse(&["host", "list", "--json"]).command,
+            Command::Host(HostCommand::List { json: true })
+        ));
+        assert!(matches!(
+            parse(&["snapshot", "delete", "s", "--forget"]).command,
+            Command::Snapshot(SnapshotCommand::Delete { forget: true, .. })
+        ));
+        assert!(matches!(
+            parse(&["snapshot", "bucket", "b", "--rebuild-index"]).command,
+            Command::Snapshot(SnapshotCommand::Bucket {
+                rebuild_index: true,
+                ..
+            })
+        ));
+        assert!(matches!(
+            parse(&["agent", "connect", "https://c", "--token", "t"]).command,
+            Command::Agent {
+                mode: Some(AgentMode::Connect { .. })
+            }
+        ));
+        assert!(matches!(
+            parse(&["agent", "link", "--setup", "c.conf"]).command,
+            Command::Agent {
+                mode: Some(AgentMode::Link { setup: true, .. })
+            }
+        ));
+        assert!(matches!(
+            parse(&["agent"]).command,
+            Command::Agent { mode: None }
+        ));
+    }
+
+    #[test]
+    fn unknown_flags_and_bad_values_are_rejected() {
+        for args in [
+            &["nonesuch"][..],
+            &["list", "--nope"],
+            &["plan", "--gpu", "bogus"],
+            &["create", "x"],
+            &["fault", "x"],
+            &["create", "x", "--host-id", "h", "--place", "nonsense"],
+        ] {
+            assert!(
+                Cli::try_parse_from(std::iter::once("stackbox").chain(args.iter().copied()))
+                    .is_err(),
+                "{args:?} should not parse"
+            );
+        }
+    }
+}
