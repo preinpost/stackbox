@@ -2,12 +2,34 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { Radio, RotateCcw, SquareTerminal } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { Stackbox } from "../api/client";
 import { type ShellTarget, shellTargets } from "./shell-targets";
 import { Button } from "./ui";
 
 type Connection = "connecting" | "open" | "closed";
+/** Why a closed session closed: the shell exited, the server reported a failure, or the link just dropped. */
+export type EndReason = "exit" | "error" | "dropped";
+export const endLabel: Record<EndReason, string> = {
+  exit: "정상 종료",
+  error: "오류 종료",
+  dropped: "연결 끊김",
+};
+
+/** The tab a key moves to, or null when the key is not a tab-navigation key. Only enabled tabs count. */
+export function nextTab(
+  keys: string[],
+  current: string,
+  key: string,
+): string | null {
+  if (!keys.length) return null;
+  const at = Math.max(0, keys.indexOf(current));
+  if (key === "Home") return keys[0];
+  if (key === "End") return keys.at(-1)!;
+  if (key === "ArrowRight") return keys[(at + 1) % keys.length];
+  if (key === "ArrowLeft") return keys[(at - 1 + keys.length) % keys.length];
+  return null;
+}
 /** Text frames from stackboxd; terminal bytes arrive as binary frames. */
 type Control = { type: "exit" } | { type: "error"; message: string };
 
@@ -58,15 +80,35 @@ export function StackboxTerminal({
     setSelected(key);
     setOpened((keys) => (keys.includes(key) ? keys : [...keys, key]));
   };
+  const tabs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const onTabKey = (event: KeyboardEvent) => {
+    const enabled = targets
+      .filter(({ node }) => node.status === "running")
+      .map(({ key }) => key);
+    const next = nextTab(enabled, selected, event.key);
+    if (next === null) return;
+    event.preventDefault();
+    select(next);
+    tabs.current[next]?.focus();
+  };
   return (
     <section className="log-panel" aria-label="VM 셸">
       {targets.length > 1 && (
-        <div className="terminal-nodes" role="tablist" aria-label="VM 선택">
+        <div
+          className="terminal-nodes"
+          role="tablist"
+          aria-label="VM 선택"
+          onKeyDown={onTabKey}
+        >
           {targets.map(({ key, node }) => (
             <button
               key={key}
+              ref={(el) => {
+                tabs.current[key] = el;
+              }}
               type="button"
               role="tab"
+              tabIndex={key === selected ? 0 : -1}
               aria-selected={key === selected}
               className={`terminal-node ${key === selected ? "selected" : ""}`}
               disabled={node.status !== "running"}
@@ -81,6 +123,11 @@ export function StackboxTerminal({
                 className={`terminal-node-dot ${node.status === "running" ? "live" : ""}`}
               />
               {key}
+              {node.status !== "running" && (
+                <small className="terminal-node-state">
+                  {node.status === "stopped" ? "중지됨" : node.status}
+                </small>
+              )}
             </button>
           ))}
         </div>
@@ -116,6 +163,7 @@ function NodeShell({
   const fit = useRef<FitAddon | null>(null);
   const [connection, setConnection] = useState<Connection>("connecting");
   const [notice, setNotice] = useState("");
+  const [reason, setReason] = useState<EndReason>("dropped");
   const [attempt, setAttempt] = useState(0);
   const vm = target.node;
   const node = target.key || undefined;
@@ -152,6 +200,7 @@ function NodeShell({
     refit();
     setConnection("connecting");
     setNotice("");
+    setReason("dropped");
     const socket = new WebSocket(
       shellUrl(window.location, stackbox.id, terminal.rows, terminal.cols, node),
     );
@@ -177,6 +226,7 @@ function NodeShell({
       const control = parseControl(event.data);
       if (!control) return;
       ended = true;
+      setReason(control.type === "error" ? "error" : "exit");
       setNotice(
         control.type === "error" ? control.message : "셸이 종료되었습니다.",
       );
@@ -230,14 +280,15 @@ function NodeShell({
           <strong>Shell</strong>
           <span className="terminal-vm">{vm.name}</span>
           <span
-            className={`stream-status ${connection === "open" ? "live" : connection === "connecting" ? "" : "reconnecting"}`}
+            className={`stream-status ${connection === "open" ? "live" : connection === "connecting" ? "" : connection === "closed" && reason === "exit" ? "ended" : reason === "error" ? "closed" : "reconnecting"}`}
+            aria-live="polite"
           >
             <Radio size={14} />
             {connection === "open"
-              ? "CONNECTED"
+              ? "연결됨"
               : connection === "connecting"
-                ? "CONNECTING"
-                : "CLOSED"}
+                ? "연결 중"
+                : endLabel[reason]}
           </span>
         </div>
         {connection === "closed" && (

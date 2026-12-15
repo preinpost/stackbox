@@ -7271,3 +7271,106 @@ html[data-theme="dark"] .phase-failed .phase-marker {
   flex-wrap: wrap;
   gap: 6px;
 }
+
+/* Round 9: log severity, filter bar, toggles; terminal end states; PCI hints; GPU dirty. */
+.log-entry.sev-error {
+  background: var(--bad-bg);
+  box-shadow: inset 3px 0 0 var(--bad);
+}
+.log-entry.sev-error .log-message {
+  color: var(--bad);
+  font-weight: 560;
+}
+.log-entry.sev-warn {
+  background: var(--warn-bg);
+  box-shadow: inset 3px 0 0 var(--warn);
+}
+.log-entry.sev-warn .log-message {
+  color: var(--warn);
+}
+.log-entry.sev-error:hover,
+.log-entry.sev-warn:hover {
+  filter: brightness(0.97);
+}
+.log-toggle-state {
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--ink-4);
+  font-size: var(--fs-2xs);
+}
+.log-button[aria-pressed="true"] {
+  color: var(--accent-ink);
+}
+.log-button[aria-pressed="true"] .log-toggle-state {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.log-filterbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.log-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 180px;
+  max-width: 320px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--ink-4);
+}
+.log-search:focus-within {
+  border-color: var(--accent-line);
+}
+.log-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+  font-size: var(--fs-xs);
+}
+.log-body.nowrap .log-message {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.log-body.nowrap .log-lines {
+  width: max-content;
+  min-width: 100%;
+}
+.stream-status.ended {
+  color: var(--ink-3);
+}
+.terminal-node-state {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--ink-4);
+  font-size: var(--fs-2xs);
+}
+.pci-hint {
+  color: var(--ink-4);
+}
+.gpu-dirty {
+  color: var(--warn);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.gpu-dirty::before {
+  content: "● ";
+}
+.stream-status {
+  letter-spacing: 0;
+}

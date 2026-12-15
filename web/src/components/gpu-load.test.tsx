@@ -1,5 +1,10 @@
 import { expect, test } from "vitest";
-import { gpuSamples, defaultGpuLoad } from "./gpu-load";
+import {
+  gpuSamples,
+  defaultGpuLoad,
+  gpuLoadDirty,
+  gpuLoadErrors,
+} from "./gpu-load";
 import type { GpuLoad } from "../api/client";
 
 const load = (pattern: GpuLoad["pattern"]): GpuLoad => ({
@@ -49,4 +54,26 @@ test("a short period has one sample per second and a long one is capped at 24", 
   expect(
     gpuSamples({ ...defaultGpuLoad, min: 0, max: 0, pattern: "constant" }),
   ).toEqual(Array(24).fill(0));
+});
+
+test("each out-of-range field gets its own error", () => {
+  expect(gpuLoadErrors(defaultGpuLoad)).toEqual({});
+  expect(Object.keys(gpuLoadErrors({ ...defaultGpuLoad, max: 150 }))).toEqual([
+    "max",
+  ]);
+  expect(Object.keys(gpuLoadErrors({ ...defaultGpuLoad, min: 95 }))).toEqual([
+    "min",
+  ]);
+  expect(
+    Object.keys(
+      gpuLoadErrors({ ...defaultGpuLoad, period_s: 0, memory_ratio: 101 }),
+    ),
+  ).toEqual(["period_s", "memory_ratio"]);
+});
+
+test("dirty only when the load differs from the server's", () => {
+  expect(gpuLoadDirty(defaultGpuLoad, { ...defaultGpuLoad })).toBe(false);
+  expect(gpuLoadDirty({ ...defaultGpuLoad, max: 80 }, defaultGpuLoad)).toBe(
+    true,
+  );
 });

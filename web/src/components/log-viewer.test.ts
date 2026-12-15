@@ -1,6 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  logSeverity,
   mergeLogs,
   reconnectLogStream,
   subscribeLogStream,
@@ -115,5 +116,16 @@ describe("log stream connection state", () => {
     current().fire("error");
     reconnectLogStream("stackbox-c", client);
     expect(last.gap).toBe(false);
+  });
+});
+
+describe("log severity", () => {
+  it("flags error and warning lines, errors first", () => {
+    expect(logSeverity("ERROR: disk full")).toBe("error");
+    expect(logSeverity("Traceback (most recent call last)")).toBe("error");
+    expect(logSeverity("task FAILED")).toBe("error");
+    expect(logSeverity("WARN retrying")).toBe("warn");
+    expect(logSeverity("WARNING ERROR both")).toBe("error");
+    expect(logSeverity("all good, no errors")).toBeNull();
   });
 });

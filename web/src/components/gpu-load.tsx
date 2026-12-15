@@ -26,6 +26,7 @@ import {
   SelectInput,
   StatusBadge,
 } from "./ui";
+import { toast } from "./toast";
 
 /** What a GPU stackbox shows before anyone sets a load; the guest's own default. */
 export const defaultGpuLoad: GpuLoad = {
@@ -96,6 +97,27 @@ export function gpuSamples(load: GpuLoad): number[] {
   return values.map((value) => Math.max(0, Math.min(100, Math.round(value))));
 }
 
+type NumericField = "min" | "max" | "period_s" | "memory_ratio";
+
+/** One message per out-of-range field, so the form can mark exactly the input at fault. */
+export function gpuLoadErrors(load: GpuLoad): Partial<Record<NumericField, string>> {
+  const errors: Partial<Record<NumericField, string>> = {};
+  const percent = (v: number) => !Number.isInteger(v) || v < 0 || v > 100;
+  if (percent(load.min)) errors.min = "0–100 사이 정수여야 합니다.";
+  if (percent(load.max)) errors.max = "0–100 사이 정수여야 합니다.";
+  if (!errors.min && !errors.max && load.min > load.max)
+    errors.min = "최소는 최대보다 클 수 없습니다.";
+  if (!Number.isInteger(load.period_s) || load.period_s < 1 || load.period_s > 3600)
+    errors.period_s = "1–3600초 사이 정수여야 합니다.";
+  if (percent(load.memory_ratio))
+    errors.memory_ratio = "0–100 사이 정수여야 합니다.";
+  return errors;
+}
+
+/** Whether the edited load differs from the one the server holds. */
+export const gpuLoadDirty = (a: GpuLoad, b: GpuLoad) =>
+  JSON.stringify(a) !== JSON.stringify(b);
+
 function Sparkline({ values }: { values: number[] }) {
   const width = 220;
   const height = 48;
@@ -142,13 +164,12 @@ function GpuLoadRow({
 }) {
   const queryClient = useQueryClient();
   const [load, setLoad] = useState<GpuLoad>(instance.load ?? defaultGpuLoad);
+  const [saved, setSaved] = useState<GpuLoad>(instance.load ?? defaultGpuLoad);
   const [message, setMessage] = useState<string>();
-  const invalid =
-    load.min > load.max ||
-    load.max > 100 ||
-    load.period_s < 1 ||
-    load.period_s > 3600 ||
-    load.memory_ratio > 100;
+  const errors = gpuLoadErrors(load);
+  const invalid = Object.keys(errors).length > 0;
+  const dirty = gpuLoadDirty(load, saved);
+  const canApply = !invalid && (dirty || !instance.load);
   const samples = gpuSamples(load);
   const refresh = () => {
     void queryClient.invalidateQueries({
@@ -159,26 +180,36 @@ function GpuLoadRow({
     mutationFn: () => api.setGpuLoad(stackboxId, instance.id, load),
     onSuccess: (view) => {
       setLoad(view.load);
+      setSaved(view.load);
       setMessage("적용했습니다. 게스트 반영까지 최대 약 15초 걸립니다.");
+      toast.success(`${instance.name}에 부하를 적용했습니다.`);
       refresh();
     },
-    onError: (error: Error) => setMessage(error.message),
+    onError: (error: Error) => {
+      setMessage(error.message);
+      toast.error(`${instance.name} 부하를 적용하지 못했습니다: ${error.message}`);
+    },
   });
   const reset = useMutation({
     mutationFn: () => api.clearGpuLoad(stackboxId, instance.id),
     onSuccess: (view) => {
       setLoad(view.load);
+      setSaved(view.load);
       setMessage(
         "기본값으로 되돌렸습니다. 게스트 반영까지 최대 약 15초 걸립니다.",
       );
+      toast.success(`${instance.name}을 기본값으로 되돌렸습니다.`);
       refresh();
     },
-    onError: (error: Error) => setMessage(error.message),
+    onError: (error: Error) => {
+      setMessage(error.message);
+      toast.error(`${instance.name}을 되돌리지 못했습니다: ${error.message}`);
+    },
   });
   const update = <K extends keyof GpuLoad>(key: K, value: GpuLoad[K]) =>
     setLoad((current) => ({ ...current, [key]: value }));
   const updateNumber = (
-    key: "min" | "max" | "period_s" | "memory_ratio",
+    key: NumericField,
     value: string,
   ) => {
     const number = Number(value);
@@ -223,8 +254,15 @@ function GpuLoadRow({
             min={0}
             max={100}
             value={load.min}
+            aria-invalid={errors.min ? true : undefined}
+            aria-describedby={errors.min ? `${instance.id}-min-error` : undefined}
             onChange={(event) => updateNumber("min", event.target.value)}
           />
+          {errors.min && (
+            <small className="field-error" id={`${instance.id}-min-error`}>
+              {errors.min}
+            </small>
+          )}
         </label>
         <label className="field">
           <span className="field-label">최대 사용률 (%)</span>
@@ -234,8 +272,15 @@ function GpuLoadRow({
             min={0}
             max={100}
             value={load.max}
+            aria-invalid={errors.max ? true : undefined}
+            aria-describedby={errors.max ? `${instance.id}-max-error` : undefined}
             onChange={(event) => updateNumber("max", event.target.value)}
           />
+          {errors.max && (
+            <small className="field-error" id={`${instance.id}-max-error`}>
+              {errors.max}
+            </small>
+          )}
         </label>
         <label className="field">
           <span className="field-label">주기 (초)</span>
@@ -245,8 +290,15 @@ function GpuLoadRow({
             min={1}
             max={3600}
             value={load.period_s}
+            aria-invalid={errors.period_s ? true : undefined}
+            aria-describedby={errors.period_s ? `${instance.id}-period_s-error` : undefined}
             onChange={(event) => updateNumber("period_s", event.target.value)}
           />
+          {errors.period_s && (
+            <small className="field-error" id={`${instance.id}-period_s-error`}>
+              {errors.period_s}
+            </small>
+          )}
         </label>
         <label className="field">
           <span className="field-label">메모리 사용 비율 (%)</span>
@@ -256,10 +308,15 @@ function GpuLoadRow({
             min={0}
             max={100}
             value={load.memory_ratio}
-            onChange={(event) =>
-              updateNumber("memory_ratio", event.target.value)
-            }
+            aria-invalid={errors.memory_ratio ? true : undefined}
+            aria-describedby={errors.memory_ratio ? `${instance.id}-memory_ratio-error` : undefined}
+            onChange={(event) => updateNumber("memory_ratio", event.target.value)}
           />
+          {errors.memory_ratio && (
+            <small className="field-error" id={`${instance.id}-memory_ratio-error`}>
+              {errors.memory_ratio}
+            </small>
+          )}
         </label>
       </div>
       <div className="gpu-preview">
@@ -275,17 +332,11 @@ function GpuLoadRow({
           </span>
         </div>
       </div>
-      {invalid && (
-        <p className="field-error" role="alert">
-          최소가 최대보다 크거나 범위를 벗어났습니다. 0–100%, 주기 1–3600초로
-          맞춰 주세요.
-        </p>
-      )}
       <div className="gpu-actions">
         <Button
           variant="primary"
           onClick={() => apply.mutate()}
-          disabled={invalid || apply.isPending}
+          disabled={!canApply || apply.isPending}
         >
           <Zap size={16} />
           {apply.isPending ? "적용 중" : "적용"}
@@ -298,6 +349,11 @@ function GpuLoadRow({
           <RotateCcw size={16} />
           {reset.isPending ? "되돌리는 중" : "기본값"}
         </Button>
+        {dirty && (
+          <span className="gpu-dirty" data-testid="gpu-dirty">
+            저장되지 않은 변경
+          </span>
+        )}
         {message && (
           <span className="field-hint" role="status">
             {message}

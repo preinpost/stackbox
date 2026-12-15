@@ -164,9 +164,9 @@ describe("StackboxTerminal lifecycle", () => {
     expect(FakeTerminal.instances).toHaveLength(1);
     expect(FakeTerminal.instances[0].opened).toBeInstanceOf(HTMLElement);
     expect(FakeResizeObserver.instances[0].observed).toHaveLength(1);
-    expect(screen.getByText("CONNECTING")).toBeTruthy();
+    expect(screen.getByText("연결 중")).toBeTruthy();
     act(() => socket.serverOpen());
-    expect(screen.getByText("CONNECTED")).toBeTruthy();
+    expect(screen.getByText("연결됨")).toBeTruthy();
   });
 
   it("relays terminal input and output while open", () => {
@@ -224,7 +224,7 @@ describe("StackboxTerminal lifecycle", () => {
     expect(liveTerminals()).toHaveLength(1);
     // The old socket's close event does not mark the new session closed.
     act(() => first.serverClose());
-    expect(screen.getByText("CONNECTING")).toBeTruthy();
+    expect(screen.getByText("연결 중")).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
   });
 
@@ -262,7 +262,7 @@ describe("StackboxTerminal lifecycle", () => {
     const [socket] = FakeWebSocket.instances;
     act(() => socket.serverOpen());
     act(() => socket.serverClose());
-    expect(screen.getByText("CLOSED")).toBeTruthy();
+    expect(screen.getByText("연결 끊김")).toBeTruthy();
     expect(screen.getByRole("status").textContent).toContain(
       "셸 연결이 끊어졌습니다",
     );
@@ -270,7 +270,7 @@ describe("StackboxTerminal lifecycle", () => {
     expect(FakeWebSocket.instances).toHaveLength(2);
     expect(liveSockets()).toEqual([FakeWebSocket.instances[1]]);
     expect(liveTerminals()).toHaveLength(1);
-    expect(screen.getByText("CONNECTING")).toBeTruthy();
+    expect(screen.getByText("연결 중")).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
   });
 
@@ -284,7 +284,7 @@ describe("StackboxTerminal lifecycle", () => {
       ),
     );
     act(() => socket.serverClose());
-    expect(screen.getByText("CLOSED")).toBeTruthy();
+    expect(screen.getByText("오류 종료")).toBeTruthy();
     expect(screen.getByRole("status").textContent).toBe("VM stopped");
   });
 
@@ -294,7 +294,33 @@ describe("StackboxTerminal lifecycle", () => {
     act(() => socket.serverOpen());
     act(() => socket.serverMessage(JSON.stringify({ type: "exit" })));
     act(() => socket.serverClose());
+    expect(screen.getByText("정상 종료")).toBeTruthy();
     expect(screen.getByRole("status").textContent).toBe("셸이 종료되었습니다.");
+  });
+
+  it("moves between running tabs with arrow keys, Home and End, and marks stopped VMs", async () => {
+    const multi = stackbox("mn", [
+      node("mn-control", "control"),
+      node("mn-compute-1", "compute", 1),
+      node("mn-compute-2", "compute", 2, "stopped"),
+    ]);
+    render(<StackboxTerminal stackbox={multi} active />);
+    const control = screen.getByRole("tab", { name: /control/ });
+    const compute = screen.getByRole("tab", { name: /compute-1/ });
+    expect(control.getAttribute("tabindex")).toBe("0");
+    expect(compute.getAttribute("tabindex")).toBe("-1");
+    expect(screen.getByText("중지됨")).toBeTruthy();
+    control.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(compute.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(compute);
+    // The stopped tab is skipped, so ArrowRight wraps around.
+    await userEvent.keyboard("{ArrowRight}");
+    expect(control.getAttribute("aria-selected")).toBe("true");
+    await userEvent.keyboard("{End}");
+    expect(compute.getAttribute("aria-selected")).toBe("true");
+    await userEvent.keyboard("{Home}");
+    expect(control.getAttribute("aria-selected")).toBe("true");
   });
 
   it("leaks no socket or terminal across the StrictMode double mount", () => {
@@ -310,7 +336,7 @@ describe("StackboxTerminal lifecycle", () => {
     // The discarded first socket's close must not flip the live session's status.
     for (const stale of FakeWebSocket.instances.filter((s) => s !== live))
       act(() => stale.serverClose());
-    expect(screen.getByText("CONNECTED")).toBeTruthy();
+    expect(screen.getByText("연결됨")).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
     unmount();
     expect(liveSockets()).toHaveLength(0);
