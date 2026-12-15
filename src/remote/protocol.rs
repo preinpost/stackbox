@@ -15,6 +15,16 @@ pub struct Request {
     pub coordinator_id: String,
     pub operation: Operation,
 }
+impl Request {
+    /// A request at the current protocol version.
+    pub fn new(coordinator_id: String, operation: Operation) -> Self {
+        Self {
+            version: VERSION,
+            coordinator_id,
+            operation,
+        }
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
@@ -849,6 +859,15 @@ mod tests {
                 ..
             } if reference == "unmaintained/2025.1"
         ));
+    }
+
+    #[test]
+    fn a_request_serializes_to_its_wire_bytes() {
+        let request = Request::new("c".into(), Operation::Hello);
+        assert_eq!(
+            serde_json::to_string(&request).unwrap(),
+            r#"{"version":1,"coordinator_id":"c","operation":{"operation":"hello"}}"#
+        );
     }
 
     #[test]

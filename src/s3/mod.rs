@@ -4,6 +4,7 @@ pub mod catalog;
 pub mod client;
 #[cfg(test)]
 pub(crate) mod fake;
+mod sigv4;
 
 pub use client::{Client, validate_key};
 

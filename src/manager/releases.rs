@@ -4,7 +4,7 @@
 //! release this coordinator deploys can be. The steps run as ordinary jobs, one at a time,
 //! so a step that fails leaves a stackbox the usual jobs can retry, expand or delete.
 
-use super::{NotFound, StackboxManager, bad_request, conflict, new_job, store::State};
+use super::{NotFound, OrNotFound, StackboxManager, bad_request, conflict, new_job, store::State};
 use crate::{
     model::*,
     s3::catalog::{ArchiveMetadata, TemplateQuery},
@@ -301,10 +301,7 @@ impl StackboxManager {
         release: &str,
         components: Option<&[String]>,
     ) -> Result<SnapshotRecord> {
-        let snapshot = state
-            .snapshots
-            .get(id)
-            .ok_or_else(|| NotFound(format!("snapshot '{id}'")))?;
+        let snapshot = state.snapshots.get(id).or_not_found("snapshot", id)?;
         if snapshot.template != Some(role) {
             return Err(conflict(format!(
                 "snapshot '{id}' is not a {} template",

@@ -10580,3 +10580,76 @@ async fn remote_compute_freeze_failure_and_lost_response_recover_and_keep_group_
 
     pump.abort();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_third_concurrent_ssh_discovery_request_gets_429() {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = open_with(options(dir.path()), Arc::new(Fake::default())).await;
+    let app = api::router(manager, Some("test-token".into()));
+    // A listener that accepts and never answers keeps each discovery permit held.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (accepted_tx, accepted_rx) = tokio::sync::oneshot::channel();
+    let held = tokio::spawn(async move {
+        let mut sockets = Vec::new();
+        for _ in 0..2 {
+            sockets.push(listener.accept().await.unwrap().0);
+        }
+        let _ = accepted_tx.send(());
+        std::future::pending::<()>().await;
+    });
+    let fingerprint = move || {
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/hosts/fingerprint")
+            .header("authorization", "Bearer test-token")
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"address":"127.0.0.1","port":{port}}}"#
+            )))
+            .unwrap()
+    };
+    let pending: Vec<_> = (0..2)
+        .map(|_| tokio::spawn(app.clone().oneshot(fingerprint())))
+        .collect();
+    // Both permits are held once the listener has accepted both connections.
+    tokio::time::timeout(Duration::from_secs(30), accepted_rx)
+        .await
+        .expect("both discovery connections reach the listener")
+        .unwrap();
+    let response = app.clone().oneshot(fingerprint()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let headers = response.headers().clone();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(
+        String::from_utf8(bytes.to_vec()).unwrap(),
+        r#"{"error":"too many SSH fingerprint checks; retry shortly"}"#
+    );
+    assert!(headers.get("retry-after").is_none());
+    for task in pending {
+        task.abort();
+    }
+    held.abort();
+}
+
+/// The 404 body is this text, so the lookups that name a missing record keep their wording.
+#[tokio::test]
+async fn missing_records_are_named_in_their_not_found_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = open_with(options(dir.path()), Arc::new(Fake::default())).await;
+    for (error, text) in [
+        (
+            manager.get("nope").unwrap_err(),
+            "stackbox 'nope' not found",
+        ),
+        (
+            manager.snapshot("nope").unwrap_err(),
+            "snapshot 'nope' not found",
+        ),
+        (manager.host("nope").unwrap_err(), "host 'nope' not found"),
+        (manager.job("nope").unwrap_err(), "job 'nope' not found"),
+    ] {
+        assert!(error.is::<NotFound>(), "{error:#}");
+        assert_eq!(error.to_string(), text);
+    }
+}

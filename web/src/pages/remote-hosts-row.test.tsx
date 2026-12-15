@@ -1,4 +1,5 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { makeQueryClient } from "../test-utils";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { RemoteHostsPage } from "./remote-hosts";
@@ -10,9 +11,7 @@ afterEach(() => {
 
 /** A row states either the host's status or that its runner is too old, never both. */
 test("a host that needs a new runner shows that note instead of its status badge", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   const artifact = {
     sha256: "a".repeat(64),
     os: "linux",

@@ -1,4 +1,5 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { makeQueryClient } from "../test-utils";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Stackbox } from "../api/client";
@@ -87,9 +88,7 @@ test("shows each stackbox's OpenStack release in its own column, flagged outside
       throw new Error(`unexpected request ${path}`);
     }),
   );
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   render(
     <QueryClientProvider client={client}>
       <StackboxesPage />

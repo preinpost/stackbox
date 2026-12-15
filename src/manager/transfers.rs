@@ -18,7 +18,9 @@
 //! Only a verified archive is loaded. The copy is recorded on the snapshot (`copies`), and
 //! deleting the snapshot removes the copies too, as far as their hosts can be reached.
 
-use super::{Backend, EventSink, HostKind, NotFound, StackboxManager, conflict, store::State};
+use super::{
+    Backend, EventSink, HostKind, NotFound, OrNotFound, StackboxManager, conflict, store::State,
+};
 use crate::{
     kolla::DeployEvent,
     model::{CopySource, SnapshotCopy, SnapshotRecord, SnapshotStatus, now},
@@ -111,11 +113,8 @@ impl StackboxManager {
             let snapshot = state
                 .snapshots
                 .get(snapshot_id)
-                .ok_or_else(|| NotFound(format!("snapshot '{snapshot_id}'")))?;
-            let host = state
-                .hosts
-                .get(host_id)
-                .ok_or_else(|| NotFound(format!("host '{host_id}'")))?;
+                .or_not_found("snapshot", snapshot_id)?;
+            let host = state.hosts.get(host_id).or_not_found("host", host_id)?;
             Ok::<_, anyhow::Error>((
                 snapshot.clone(),
                 host.host.clone(),
@@ -344,7 +343,7 @@ impl StackboxManager {
             let snapshot = state
                 .snapshots
                 .get(snapshot_id)
-                .ok_or_else(|| NotFound(format!("snapshot '{snapshot_id}'")))?;
+                .or_not_found("snapshot", snapshot_id)?;
             let copy = snapshot
                 .copies
                 .iter()
@@ -369,7 +368,7 @@ impl StackboxManager {
             let snapshot = state
                 .snapshots
                 .get_mut(snapshot_id)
-                .ok_or_else(|| NotFound(format!("snapshot '{snapshot_id}'")))?;
+                .or_not_found("snapshot", snapshot_id)?;
             snapshot.copies.retain(|copy| copy.host_id != host_id);
             snapshot.updated_at = now();
             Ok(snapshot.clone())

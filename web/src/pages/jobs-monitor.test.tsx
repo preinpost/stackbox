@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { makeQueryClient } from "../test-utils";
 import {
   cleanup,
   render,
@@ -52,9 +53,7 @@ function job(
   };
 }
 function setup(jobs: Job[], hosts: HostJob[] = [], logs: unknown[] = []) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-  });
+  const client = makeQueryClient({ staleTime: Infinity });
   clients.push(client);
   client.setQueryData(keys.jobs, jobs);
   client.setQueryData(keys.hostJobs, hosts);

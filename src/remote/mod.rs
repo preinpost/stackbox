@@ -11,6 +11,7 @@ pub mod pci;
 pub mod protocol;
 mod secrets;
 pub mod ssh;
+mod ssh_parse;
 #[cfg(test)]
 pub(crate) mod test_server;
 pub use secrets::{SealedCredentials, Vault};

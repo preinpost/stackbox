@@ -61,13 +61,15 @@ impl StackboxManager {
             .hosts
             .get(id)
             .cloned()
-            .ok_or_else(|| NotFound(format!("host '{id}'")).into())
+            .or_not_found("host", id)
+            .map_err(Into::into)
     }
     pub fn host(&self, id: &str) -> Result<RemoteHost> {
         self.hosts()?
             .into_iter()
             .find(|h| h.id == id)
-            .ok_or_else(|| NotFound(format!("host '{id}'")).into())
+            .or_not_found("host", id)
+            .map_err(Into::into)
     }
     pub fn register_host(&self, request: RegisterHost) -> Result<RemoteHost> {
         request.validate()?;
@@ -312,10 +314,7 @@ impl StackboxManager {
             if !self.is_accepting() {
                 return Err(conflict("daemon is draining"));
             }
-            let host = state
-                .hosts
-                .get(id)
-                .ok_or_else(|| NotFound(format!("host '{id}'")))?;
+            let host = state.hosts.get(id).or_not_found("host", id)?;
             if host.host.active_job.is_some() {
                 return Err(conflict("host has an active job"));
             }
@@ -353,7 +352,7 @@ impl StackboxManager {
             let stored = state
                 .hosts
                 .get_mut(&request.id)
-                .ok_or_else(|| NotFound(format!("host '{}'", request.id)))?;
+                .or_not_found("host", request.id)?;
             if stored.host.active_job.is_some() {
                 return Err(conflict("host has an active job"));
             }
@@ -402,7 +401,8 @@ impl StackboxManager {
             .host_jobs
             .get(id)
             .cloned()
-            .ok_or_else(|| NotFound(format!("host job '{id}'")).into())
+            .or_not_found("host job", id)
+            .map_err(Into::into)
     }
     /// The self-contained script that installs the stackbox-vfio-bind helper on host `id` for
     /// `user`, the account the host's agent runs `sudo -n` as: an SSH host's login user by default.
@@ -581,11 +581,7 @@ impl StackboxManager {
             {
                 return Err(conflict("a stackbox operation is running on this host"));
             }
-            let host = &mut state
-                .hosts
-                .get_mut(id)
-                .ok_or_else(|| NotFound(format!("host '{id}'")))?
-                .host;
+            let host = &mut state.hosts.get_mut(id).or_not_found("host", id)?.host;
             if only_unready && matches!(host.status, HostStatus::Ready) {
                 return Err(conflict("host is already ready"));
             }
@@ -739,11 +735,7 @@ impl StackboxManager {
         };
         let reply = link
             .call(
-                Request {
-                    version: VERSION,
-                    coordinator_id: self.coordinator_id()?,
-                    operation,
-                },
+                Request::new(self.coordinator_id()?, operation),
                 None,
             )
             .await
@@ -872,12 +864,7 @@ impl StackboxManager {
         let ssh = Session::connect(&stored.host, credentials).await?;
         let mut inspection = ssh.inspect().await?;
         // Keep the boot evidence of preparation while the runtime it verified is unchanged.
-        inspection.vm_boot_verified = inspection.runtime_ready()
-            && previous.vm_boot_verified
-            && previous.msb_version == inspection.msb_version;
-        let same_kernel = previous.msb_version == inspection.msb_version
-            && previous.custom_kernel == inspection.custom_kernel;
-        inspection.keep_verification(previous, same_kernel);
+        carry_verification(previous, &mut inspection);
         let ready = inspection.vm_boot_verified;
         self.host_inspection(host_id, inspection)?;
         anyhow::ensure!(
@@ -953,11 +940,10 @@ impl StackboxManager {
                 let result = ssh
                     .rpc(
                         &agent.artifact.sha256,
-                        &crate::remote::protocol::Request {
-                            version: crate::remote::protocol::VERSION,
+                        &crate::remote::protocol::Request::new(
                             coordinator_id,
-                            operation: crate::remote::protocol::Operation::Hello,
-                        },
+                            crate::remote::protocol::Operation::Hello,
+                        ),
                         None,
                     )
                     .await;
@@ -1076,11 +1062,7 @@ impl StackboxManager {
             } else {
                 Operation::PciUnbind { bdf: bdf.clone() }
             };
-            let request = Request {
-                version: VERSION,
-                coordinator_id: self.coordinator_id()?,
-                operation,
-            };
+            let request = Request::new(self.coordinator_id()?, operation);
             match self.host_link(stored)?.call(request, None).await? {
                 Reply::Inspection { inspection } => *inspection,
                 _ => anyhow::bail!("unexpected stackbox-agent response to the PCI helper"),
@@ -1104,16 +1086,7 @@ impl StackboxManager {
         let id = job.id.as_str();
         let link = self.host_link(stored)?;
         let coordinator_id = self.coordinator_id()?;
-        let call = |operation| {
-            link.call(
-                Request {
-                    version: VERSION,
-                    coordinator_id: coordinator_id.clone(),
-                    operation,
-                },
-                None,
-            )
-        };
+        let call = |operation| link.call(Request::new(coordinator_id.clone(), operation), None);
         self.host_event(id, "Checking the host's stackbox agent")?;
         let hello = call(Operation::Hello).await?;
         anyhow::ensure!(
@@ -1439,11 +1412,7 @@ impl StackboxManager {
             Ok(link) => {
                 let reply = link
                     .call(
-                        Request {
-                            version: VERSION,
-                            coordinator_id: self.coordinator_id()?,
-                            operation: Operation::RemoveGolden,
-                        },
+                        Request::new(self.coordinator_id()?, Operation::RemoveGolden),
                         None,
                     )
                     .await;
@@ -1582,10 +1551,7 @@ fn normalize_pci_request(bdf: &str) -> Result<String> {
 /// a live stackbox holding the device is a conflict; the host must have the helper and the device
 /// among its candidates; a bind refuses a device the host reports protected.
 fn ensure_pci_request(state: &State, host_id: &str, bdf: &str, kind: HostJobKind) -> Result<()> {
-    let stored = state
-        .hosts
-        .get(host_id)
-        .ok_or_else(|| NotFound(format!("host '{host_id}'")))?;
+    let stored = state.hosts.get(host_id).or_not_found("host", host_id)?;
     if let Some(stackbox) = state.stackboxes.values().find(|stackbox| {
         stackbox.status != StackboxStatus::Deleted
             && stackbox.host_of("compute-1") == Some(host_id)

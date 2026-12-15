@@ -1,6 +1,6 @@
 //! S3-compatible buckets snapshot archives move through. Secret keys are sealed in the vault.
 
-use super::{NotFound, StackboxManager, bad_request, conflict, snapshots::busy};
+use super::{OrNotFound, StackboxManager, bad_request, conflict, snapshots::busy};
 use crate::{
     model::now,
     s3::{
@@ -37,7 +37,8 @@ impl StackboxManager {
             .buckets
             .get(id)
             .cloned()
-            .ok_or_else(|| NotFound(format!("bucket '{id}'")).into())
+            .or_not_found("bucket", id)
+            .map_err(Into::into)
     }
     pub fn bucket(&self, id: &str) -> Result<Bucket> {
         Ok(self.stored_bucket(id)?.bucket)
@@ -119,7 +120,7 @@ impl StackboxManager {
             let slot = state
                 .buckets
                 .get_mut(&stored.bucket.id)
-                .ok_or_else(|| NotFound(format!("bucket '{}'", stored.bucket.id)))?;
+                .or_not_found("bucket", &stored.bucket.id)?;
             *slot = stored.clone();
             Ok(stored.bucket)
         })
@@ -129,10 +130,7 @@ impl StackboxManager {
         self.update(|state| {
             self.ensure_accepting()?;
             ensure_unused(state, id)?;
-            state
-                .buckets
-                .remove(id)
-                .ok_or_else(|| NotFound(format!("bucket '{id}'")))?;
+            state.buckets.remove(id).or_not_found("bucket", id)?;
             // Their upload IDs are useless without the bucket's key.
             state.uploads.retain(|_, upload| upload.bucket != id);
             Ok(())

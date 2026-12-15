@@ -1,7 +1,7 @@
 //! Snapshots: freeze a stackbox's VM, restore stackboxes from it, and move it between hosts as an archive.
 
 use super::{
-    NotFound, StackboxManager, bad_request, conflict, ensure_idle,
+    OrNotFound, StackboxManager, bad_request, conflict, ensure_idle,
     store::State,
     transfers::{host_arch, origin_host, origin_missing},
 };
@@ -36,10 +36,7 @@ pub(super) fn restorable<'a>(
     id: &str,
     host_id: &str,
 ) -> Result<&'a SnapshotRecord> {
-    let snapshot = state
-        .snapshots
-        .get(id)
-        .ok_or_else(|| NotFound(format!("snapshot '{id}'")))?;
+    let snapshot = state.snapshots.get(id).or_not_found("snapshot", id)?;
     let has_bucket = snapshot.archive.as_ref().is_some_and(|a| {
         a.bucket
             .as_ref()
@@ -156,10 +153,7 @@ pub(super) fn compute_template<'a>(
     stackbox: &StackboxRecord,
     host_id: &str,
 ) -> Result<&'a SnapshotRecord> {
-    let snapshot = state
-        .snapshots
-        .get(id)
-        .ok_or_else(|| NotFound(format!("snapshot '{id}'")))?;
+    let snapshot = state.snapshots.get(id).or_not_found("snapshot", id)?;
     if snapshot.template != Some(TemplateRole::Compute) {
         return Err(conflict(format!(
             "snapshot '{id}' is not a compute template; freeze one of a stackbox's compute VMs as one"
@@ -504,7 +498,8 @@ impl StackboxManager {
             .snapshots
             .get(id)
             .cloned()
-            .ok_or_else(|| NotFound(format!("snapshot '{id}'")).into())
+            .or_not_found("snapshot", id)
+            .map_err(Into::into)
     }
     fn update_snapshot(&self, id: &str, f: impl FnOnce(&mut SnapshotRecord)) -> Result<()> {
         self.update(|state| {
@@ -539,7 +534,7 @@ impl StackboxManager {
             let stackbox = state
                 .stackboxes
                 .get_mut(stackbox_id)
-                .ok_or_else(|| NotFound(format!("stackbox '{stackbox_id}'")))?;
+                .or_not_found("stackbox", stackbox_id)?;
             ensure_idle(stackbox)?;
             let host_id = stackbox
                 .host_id
@@ -1107,7 +1102,7 @@ impl StackboxManager {
             let snapshot = state
                 .snapshots
                 .get(id)
-                .ok_or_else(|| NotFound(format!("snapshot '{id}'")))?;
+                .or_not_found("snapshot", id)?;
             let reference = match (&snapshot.status, &snapshot.reference) {
                 (SnapshotStatus::Ready, Some(reference)) => reference.clone(),
                 _ => return Err(conflict(format!("snapshot '{id}' is not ready"))),
@@ -2054,10 +2049,7 @@ impl StackboxManager {
                     "snapshot '{id}' is in use by a running job"
                 )));
             }
-            let snapshot = state
-                .snapshots
-                .get_mut(id)
-                .ok_or_else(|| NotFound(format!("snapshot '{id}'")))?;
+            let snapshot = state.snapshots.get_mut(id).or_not_found("snapshot", id)?;
             if busy(snapshot.status) {
                 return Err(conflict(format!("snapshot '{id}' is busy")));
             }

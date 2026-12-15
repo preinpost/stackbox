@@ -1,7 +1,7 @@
 use std::io::Write;
 
-use crate::gpu::sh_quote;
 use crate::kolla::{DeployEvent, EventSink};
+use crate::util::sh_quote;
 use anyhow::{Result, bail};
 use microsandbox::{ExecEvent, Sandbox};
 

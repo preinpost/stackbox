@@ -12,6 +12,7 @@
 //! coordinator↔agent boundary test follows into the `openstack server set` command.
 
 use crate::model::{GpuLoad, GpuPattern, GpuProfile, MAX_GPU_COUNT, StackboxInstance};
+use crate::util::sh_quote;
 use anyhow::{Result, bail, ensure};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -420,11 +421,6 @@ pub fn clear_script(server: &str, keys: &[String]) -> String {
         script.push_str(if index == last { "\n" } else { " \\\n" });
     }
     script
-}
-
-/// A shell single-quoted word, with the POSIX `'\''` escape for a quote inside it.
-pub fn sh_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 /// Where [`compute_host_install_script`] writes the static metadata document the installed

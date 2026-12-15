@@ -1,4 +1,5 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { makeQueryClient } from "../test-utils";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -41,9 +42,7 @@ const stackbox: Stackbox = {
 
 /** The page renders router links, so it needs a router with the routes it points at. */
 function renderPage() {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  const client = makeQueryClient();
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string) => {

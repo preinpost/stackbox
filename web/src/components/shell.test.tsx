@@ -1,4 +1,5 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { makeQueryClient } from "../test-utils";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -20,9 +21,7 @@ test("the sidebar brand shows the logo and name without a LOCAL badge", async ()
     "fetch",
     vi.fn(async () => Response.json([])),
   );
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  const client = makeQueryClient();
   const root = createRootRoute({ component: Shell });
   const index = createRoute({
     getParentRoute: () => root,
