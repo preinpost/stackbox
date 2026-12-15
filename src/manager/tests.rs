@@ -6570,10 +6570,18 @@ async fn the_relay_rebinds_its_listen_address_on_each_change() {
     let manager = open_with(options(dir.path()), backend).await;
     // Serve, as the daemon does, so each change restarts the listener.
     manager.start_relay().await;
-    let port = {
-        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        probe.local_addr().unwrap()
-    };
+    // Let the first change bind port 0, then keep the port the relay really got, so no probe
+    // socket is closed to leave the port free for another test.
+    let first = manager
+        .set_relay(Some(RelaySettings {
+            url: "https://relay-first.example".into(),
+            mode: RelayTlsMode::Proxy,
+            bind: Some("127.0.0.1:0".parse().unwrap()),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(first.error, None);
+    let port: std::net::SocketAddr = first.listening.unwrap().parse().unwrap();
     for n in 0..8 {
         let status = manager
             .set_relay(Some(RelaySettings {

@@ -97,15 +97,37 @@ impl RelaySettings {
     }
 }
 
+/// How often the relay tries to bind its address, and the wait between tries. A listener that
+/// was just replaced can leave the address busy for a moment; only `AddrInUse` is retried.
+const BIND_ATTEMPTS: u32 = 5;
+const BIND_RETRY_INTERVAL: Duration = Duration::from_millis(50);
+
+async fn bind_retrying(
+    bind: SocketAddr,
+    attempts: u32,
+    interval: Duration,
+) -> Result<tokio::net::TcpListener> {
+    let mut attempt = 1;
+    loop {
+        match tokio::net::TcpListener::bind(bind).await {
+            Ok(listener) => return Ok(listener),
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && attempt < attempts => {
+                eprintln!("relay: {bind} is in use, retrying ({attempt}/{attempts})");
+                attempt += 1;
+                tokio::time::sleep(interval).await;
+            }
+            Err(e) => return Err(anyhow!("bind the relay on {bind}: {e}")),
+        }
+    }
+}
+
 /// The relay's listener: TLS with `tls`, or plain behind a proxy.
 pub async fn listen(
     relay: Arc<Relay>,
     bind: SocketAddr,
     tls: Option<Arc<rustls::ServerConfig>>,
 ) -> Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
-    let listener = tokio::net::TcpListener::bind(bind)
-        .await
-        .map_err(|e| anyhow!("bind the relay on {bind}: {e}"))?;
+    let listener = bind_retrying(bind, BIND_ATTEMPTS, BIND_RETRY_INTERVAL).await?;
     let addr = listener.local_addr()?;
     let app = router(relay);
     let task = match tls {
@@ -440,6 +462,32 @@ pub fn uplink_url(base: &str, stackbox: &str, host: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A busy address is retried until it frees up, and the last error keeps its wording.
+    #[tokio::test]
+    async fn binding_retries_an_address_in_use() {
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = held.local_addr().unwrap();
+        let interval = Duration::from_millis(100);
+        // Freed after the first tries failed, well inside the 5 x 100 ms window.
+        let release = tokio::task::spawn_blocking(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(held);
+        });
+        let listener = bind_retrying(addr, 5, interval).await.unwrap();
+        release.await.unwrap();
+        assert_eq!(listener.local_addr().unwrap(), addr);
+        // Still held: every attempt fails and the usual message comes back.
+        let error = bind_retrying(addr, 3, Duration::from_millis(10))
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .starts_with(&format!("bind the relay on {addr}: ")),
+            "{error}"
+        );
+    }
 
     #[test]
     fn uplink_urls_always_use_tls() {
