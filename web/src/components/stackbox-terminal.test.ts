@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { parseControl, shellUrl } from "./stackbox-terminal";
+import { nextTab, parseControl, shellUrl } from "./stackbox-terminal";
 import { shellTargets } from "./shell-targets";
 
 test("builds a same-host shell URL that follows the page's scheme", () => {
@@ -40,4 +40,13 @@ test("lists the all-in-one VM alone, or multi-node VMs control first", () => {
       vm("m-control", "control"),
     ]).map(({ key }) => key),
   ).toEqual(["control", "compute-1", "compute-2"]);
+});
+
+test("tab keys wrap around and jump to the ends", () => {
+  const keys = ["control", "compute-1", "compute-2"];
+  expect(nextTab(keys, "control", "ArrowLeft")).toBe("compute-2");
+  expect(nextTab(keys, "compute-2", "ArrowRight")).toBe("control");
+  expect(nextTab(keys, "compute-1", "Home")).toBe("control");
+  expect(nextTab(keys, "control", "End")).toBe("compute-2");
+  expect(nextTab(keys, "control", "a")).toBeNull();
 });

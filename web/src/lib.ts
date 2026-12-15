@@ -78,7 +78,11 @@ export const platformName = (os: string) =>
 export const bytes = (value: number) =>
   value >= 1024 ** 3
     ? `${Number((value / 1024 ** 3).toFixed(1))} GiB`
-    : `${Number((value / 1024 ** 2).toFixed(1))} MiB`;
+    : value >= 1024 ** 2
+      ? `${Number((value / 1024 ** 2).toFixed(1))} MiB`
+      : value >= 1024
+        ? `${Math.round(value / 1024)} KiB`
+        : `${Math.max(0, Math.round(value))} B`;
 export const transferRate = (bytesPerSecond: number) =>
   bytesPerSecond >= 1024 ** 3
     ? `${Number((bytesPerSecond / 1024 ** 3).toFixed(1))} GiB/s`
@@ -107,12 +111,12 @@ export const stackboxState = (stackbox: Stackbox, job?: Job) =>
  * Its services cannot answer during a snapshot, so only labels use this, not requests. */
 export const stackboxDeployed = (stackbox: Stackbox) =>
   ["ready", "snapshotting"].includes(stackbox.status);
-/** `2 / 2 running` for a stackbox's VMs. A compute being added is already observed on its host
+/** `2 / 2 실행 중` for a stackbox's VMs. A compute being added is already observed on its host
  * before the plan keeps it, so the count says which one that is. */
 export const runningVms = (stackbox: Stackbox, job?: Job) => {
   const running = stackbox.nodes.filter((node) => node.status === "running").length;
   const adding = pendingCompute(stackbox, job) ? " · 1대 추가 중" : "";
-  return `${running} / ${stackboxNodeCount(stackbox)} running${adding}`;
+  return `${running} / ${stackboxNodeCount(stackbox)} 실행 중${adding}`;
 };
 /** Memory of a compute VM made without a chosen size, as the API plans it. */
 const DEFAULT_COMPUTE_MIB = 3072;
@@ -157,23 +161,40 @@ export const nodeAddress = ({ role, index }: NodeRef) =>
     : String(role) === "control"
       ? "10.254.0.10"
       : "10.254.0.2";
-/** A span of seconds, e.g. `42초`, `3분 5초`, `1시간 2분`. */
+/** A span of seconds, e.g. `42초`, `3분 5초`, `1시간 2분`, `2일 3시간`. */
 export function duration(span: number) {
   const seconds = Math.max(0, Math.floor(span));
   if (seconds < 60) return `${seconds}초`;
   if (seconds < 3600) return `${Math.floor(seconds / 60)}분 ${seconds % 60}초`;
-  return `${Math.floor(seconds / 3600)}시간 ${Math.floor((seconds % 3600) / 60)}분`;
+  if (seconds < 86400)
+    return `${Math.floor(seconds / 3600)}시간 ${Math.floor((seconds % 3600) / 60)}분`;
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  return hours ? `${days}일 ${hours}시간` : `${days}일`;
 }
-export const dateTime = (timestamp: number) =>
-  new Intl.DateTimeFormat("ko-KR", {
+/** Short date and time; the year appears only when it differs from `now`'s year. */
+export const dateTime = (timestamp: number, now: number = Date.now()) => {
+  const date = new Date(timestamp * 1000);
+  const otherYear = date.getFullYear() !== new Date(now).getFullYear();
+  return new Intl.DateTimeFormat("ko-KR", {
+    ...(otherYear ? { year: "numeric" } : {}),
     month: "short",
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
-  }).format(timestamp * 1000);
-export function relativeTime(timestamp: number) {
-  const seconds = Math.max(0, Math.floor(Date.now() / 1000 - timestamp));
+  }).format(date);
+};
+/** Elapsed or upcoming time: `방금 전`, `5분 전`, `3시간 후`, `곧`. */
+export function relativeTime(timestamp: number, now: number = Date.now()) {
+  const diff = Math.floor(now / 1000 - timestamp);
+  const seconds = Math.abs(diff);
+  if (diff < 0) {
+    if (seconds < 60) return "곧";
+    if (seconds < 3600) return `${Math.floor(seconds / 60)}분 후`;
+    if (seconds < 86400) return `${Math.floor(seconds / 3600)}시간 후`;
+    return `${Math.floor(seconds / 86400)}일 후`;
+  }
   if (seconds < 60) return "방금 전";
   if (seconds < 3600) return `${Math.floor(seconds / 60)}분 전`;
   if (seconds < 86400) return `${Math.floor(seconds / 3600)}시간 전`;

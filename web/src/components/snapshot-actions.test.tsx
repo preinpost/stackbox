@@ -728,3 +728,39 @@ test("RestoreSnapshotDialog drops the picked PCI device when the restore host ch
   expect(created.body).toMatchObject({ host_id: "pci-02" });
   expect(created.body).not.toHaveProperty("pci_devices");
 });
+
+test("TransferMode moves and selects with the arrow keys and skips disabled options", async () => {
+  const { TransferMode } = await import("./snapshot-dialog-shared");
+  const { useState } = await import("react");
+  function Harness({ hasBuckets }: { hasBuckets: boolean }) {
+    const [value, setValue] = useState<"file" | "bucket">("bucket");
+    return (
+      <TransferMode
+        value={value}
+        onChange={setValue}
+        fileLabel="파일 경로"
+        hasBuckets={hasBuckets}
+      />
+    );
+  }
+  const user = userEvent.setup();
+  render(<Harness hasBuckets />);
+  const bucket = screen.getByRole("radio", { name: /S3 버킷/ });
+  const file = screen.getByRole("radio", { name: /파일 경로/ });
+  bucket.focus();
+  await user.keyboard("{ArrowRight}");
+  expect(file.getAttribute("aria-checked")).toBe("true");
+  expect(document.activeElement).toBe(file);
+  await user.keyboard("{ArrowLeft}");
+  expect(bucket.getAttribute("aria-checked")).toBe("true");
+  await user.keyboard("{ArrowUp}");
+  expect(file.getAttribute("aria-checked")).toBe("true");
+  await user.keyboard("{ArrowDown}");
+  expect(bucket.getAttribute("aria-checked")).toBe("true");
+  cleanup();
+  render(<Harness hasBuckets={false} />);
+  const only = screen.getByRole("radio", { name: /파일 경로/ });
+  only.focus();
+  await user.keyboard("{ArrowRight}");
+  expect(only.getAttribute("aria-checked")).toBe("false");
+});

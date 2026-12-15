@@ -5,6 +5,7 @@ import { RouterProvider } from "@tanstack/react-router";
 import { router } from "./router";
 import { ApiError } from "./api/client";
 import { applyTheme, preferredTheme } from "./theme";
+import { ToastViewport } from "./components/toast";
 import "./styles.css";
 
 // index.html sets the theme before first paint; this keeps the meta color in step
@@ -29,6 +30,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         본문으로 건너뛰기
       </a>
       <RouterProvider router={router} />
+      <ToastViewport />
     </QueryClientProvider>
   </React.StrictMode>,
 );

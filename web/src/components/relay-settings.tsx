@@ -67,17 +67,14 @@ export function RelaySettingsDialog({ hostCount = 0 }: { hostCount?: number }) {
       <Dialog.Trigger render={<Button />}>
         <Network size={16} />
         호스트 간 릴레이
-        <span
-          className={`relay-dot relay-dot-${state}`}
-          title={
-            {
-              off: "꺼짐",
-              error: "오류",
-              up: "동작 중",
-              pending: "연결 중",
-            }[state]
+        <span className={`relay-state relay-state-${state}`}>
+          <span className={`relay-dot relay-dot-${state}`} aria-hidden />
+          {
+            { off: "꺼짐", error: "오류", up: "동작 중", pending: "연결 중" }[
+              state
+            ]
           }
-        />
+        </span>
       </Dialog.Trigger>
       {open && <RelaySettingsForm hostCount={hostCount} />}
     </Dialog.Root>
@@ -153,7 +150,8 @@ function RelaySettingsForm({ hostCount }: { hostCount: number }) {
         <div className="modal-body space-y-5">
           {hostCount < 2 && (
             <p className="field-hint relay-solo-note">
-              호스트가 2대 이상일 때만 필요합니다. 단일 호스트에서는 꺼두어도 각 Stackbox의 외부 접속은 정상 동작합니다.
+              호스트가 2대 이상일 때만 필요합니다. 단일 호스트에서는 꺼두어도 각
+              Stackbox의 외부 접속은 정상 동작합니다.
             </p>
           )}
           <p className="field-hint">
@@ -241,7 +239,8 @@ function RelaySettingsForm({ hostCount }: { hostCount: number }) {
           </details>
           {locked && (
             <div className="warning-notice">
-              여러 호스트에 걸친 stackbox({relay.data?.spanning_stackboxes?.join(", ")}
+              여러 호스트에 걸친 stackbox(
+              {relay.data?.spanning_stackboxes?.join(", ")}
               )이 있어 연결 방식과 URL은 바꿀 수 없습니다.
             </div>
           )}

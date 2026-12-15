@@ -1,11 +1,17 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+
+vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => vi.fn(),
+  Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
+}));
 import type { Snapshot } from "../api/client";
 import { TransferProgress, transferSpeed } from "./snapshots";
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const MiB = 1024 * 1024;
@@ -122,4 +128,52 @@ test("shows phase-specific labels for node compression, packing, fallback stream
     />,
   );
   expect(screen.getByText(/호스트에서 가져오는 중 · 25%/)).toBeTruthy();
+});
+
+test("searches by id/source/release and filters by status and kind with counts", async () => {
+  const { QueryClientProvider } = await import("@tanstack/react-query");
+  const { makeQueryClient } = await import("../test-utils");
+  const userEvent = (await import("@testing-library/user-event")).default;
+  const { SnapshotsPage } = await import("./snapshots");
+  const base = exportingSnapshot(0, null);
+  const list: Snapshot[] = [
+    { ...base, id: "alpha", status: "ready", transfer: undefined, deployed: true, source_stackbox: "dev-a", release: "2025.1", created_at: 3 },
+    { ...base, id: "beta", status: "ready", transfer: undefined, deployed: false, source_stackbox: "dev-b", created_at: 2 },
+    { ...base, id: "gamma", status: "failed", transfer: undefined, deployed: true, template: "control", created_at: 1 },
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) =>
+      Response.json(path.endsWith("/snapshots") ? list : path.endsWith("/host") ? {} : []),
+    ),
+  );
+  const client = makeQueryClient();
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={client}>
+      <SnapshotsPage />
+    </QueryClientProvider>,
+  );
+  await screen.findByText("alpha");
+  expect(screen.getByText("gamma")).toBeTruthy();
+  const search = screen.getByRole("textbox", { name: "스냅샷 검색" });
+  await user.type(search, "dev-b");
+  expect(screen.queryByText("alpha")).toBeNull();
+  expect(screen.getByText("beta")).toBeTruthy();
+  await user.clear(search);
+  await user.type(search, "2025.1");
+  expect(screen.getByText("alpha")).toBeTruthy();
+  expect(screen.queryByText("beta")).toBeNull();
+  await user.clear(search);
+  await user.click(screen.getByRole("button", { name: /^실패 1$/ }));
+  expect(screen.getByText("gamma")).toBeTruthy();
+  expect(screen.queryByText("alpha")).toBeNull();
+  await user.click(screen.getByRole("button", { name: /^전체/ }));
+  await user.click(screen.getByRole("button", { name: /^배포 전 VM/ }));
+  expect(screen.getByText("beta")).toBeTruthy();
+  expect(screen.queryByText("alpha")).toBeNull();
+  await user.type(search, "nothing");
+  expect(await screen.findByText("조건에 맞는 스냅샷이 없습니다")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "필터 초기화" }));
+  expect(await screen.findByText("alpha")).toBeTruthy();
 });

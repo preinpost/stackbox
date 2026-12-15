@@ -17,6 +17,38 @@ export function occupiedPciOn(
   return occupied;
 }
 
+const classNames: Record<string, string> = {
+  gpu: "GPU",
+  network: "네트워크",
+  audio: "오디오",
+  nvme: "NVMe",
+  storage: "스토리지",
+  usb: "USB",
+};
+
+/** A readable class: the host's `class_name` when the API sends it (the HostPciDevice schema
+ * does not list it yet), else the same prefix rules as src/remote/pci.rs. */
+export function pciClassLabel(device: HostPciDevice): string {
+  const given = (device as { class_name?: string }).class_name;
+  const c = device.class.toLowerCase();
+  const name =
+    given ??
+    (c.startsWith("0108")
+      ? "nvme"
+      : c.startsWith("01")
+        ? "storage"
+        : c.startsWith("02")
+          ? "network"
+          : c.startsWith("03")
+            ? "gpu"
+            : c.startsWith("04")
+              ? "audio"
+              : c.startsWith("0c03")
+                ? "usb"
+                : "other");
+  return name === "other" ? `클래스 ${device.class}` : (classNames[name] ?? name);
+}
+
 /** A device can be picked only when vfio-pci is ready and no other stackbox holds it. */
 export const pciSelectable = (device: HostPciDevice, occupiedBy?: string) =>
   device.vfio_ready === true && !occupiedBy;
@@ -45,6 +77,11 @@ export function PciDevicePicker({
           : device.vfio_ready
             ? undefined
             : "준비 안 됨";
+        const hint = occupiedBy
+          ? "해당 stackbox를 삭제하면 다시 선택할 수 있습니다."
+          : reason
+            ? "호스트 페이지에서 vfio-pci 바인딩을 확인하세요."
+            : undefined;
         return (
           <label
             key={device.bdf}
@@ -65,11 +102,14 @@ export function PciDevicePicker({
             <span>
               <code className="font-mono">{device.bdf}</code>{" "}
               <small className="font-mono">
-                {device.vendor_id}:{device.product_id} · 클래스 {device.class}
+                {device.vendor_id}:{device.product_id} · {pciClassLabel(device)}
                 {device.iommu_group != null &&
                   ` · 그룹 ${device.iommu_group}`}
               </small>
-              <small>{reason ?? "vfio-pci 준비됨"}</small>
+              <small>
+                {reason ?? "vfio-pci 준비됨"}
+                {hint && <span className="pci-hint"> — {hint}</span>}
+              </small>
             </span>
           </label>
         );

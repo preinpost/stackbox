@@ -1,6 +1,12 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { makeQueryClient } from "../test-utils";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import type { RelaySettings, RelayStatus } from "../api/client";
@@ -11,7 +17,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const quickSettings = { url: "", mode: "quick_tunnel", bind: "127.0.0.1:10012" };
+const quickSettings = {
+  url: "",
+  mode: "quick_tunnel",
+  bind: "127.0.0.1:10012",
+};
 
 /** The coordinator's relay status as a quick tunnel reports it at each step. */
 const status = (tunnel: Partial<RelayStatus["tunnel"]>): RelayStatus =>
@@ -67,12 +77,18 @@ test("saving a quick tunnel once shows its progress until the address is ready",
     </QueryClientProvider>,
   );
 
-  await userEvent.click(screen.getByRole("button", { name: /호스트 간 릴레이/ }));
+  await userEvent.click(
+    screen.getByRole("button", { name: /호스트 간 릴레이/ }),
+  );
   await userEvent.click(await screen.findByRole("button", { name: "설정" }));
 
   // The save leaves the tunnel connecting; the progress shows that step.
   expect(
-    await screen.findByText("Cloudflare에 터널 연결하는 중", {}, { timeout: 5000 }),
+    await screen.findByText(
+      "Cloudflare에 터널 연결하는 중",
+      {},
+      { timeout: 5000 },
+    ),
   ).toBeTruthy();
 
   // Connected, but Cloudflare has not given the address yet.
@@ -142,7 +158,9 @@ const footerButtons = () =>
 
 test("an unconfigured relay offers 설정 and no 저장", async () => {
   renderWith(saved(null));
-  await userEvent.click(screen.getByRole("button", { name: /호스트 간 릴레이/ }));
+  await userEvent.click(
+    screen.getByRole("button", { name: /호스트 간 릴레이/ }),
+  );
   expect(await screen.findByRole("button", { name: "설정" })).toBeTruthy();
   expect(footerButtons()).toContain("닫기");
   expect(screen.queryByRole("button", { name: "저장" })).toBeNull();
@@ -152,8 +170,12 @@ test("an unconfigured relay offers 설정 and no 저장", async () => {
 
 test("a saved, unchanged relay shows 릴레이 끄기 and 닫기 but no 저장", async () => {
   renderWith(saved(allocated));
-  await userEvent.click(screen.getByRole("button", { name: /호스트 간 릴레이/ }));
-  expect(await screen.findByRole("button", { name: "릴레이 끄기" })).toBeTruthy();
+  await userEvent.click(
+    screen.getByRole("button", { name: /호스트 간 릴레이/ }),
+  );
+  expect(
+    await screen.findByRole("button", { name: "릴레이 끄기" }),
+  ).toBeTruthy();
   expect(footerButtons()).toContain("닫기");
   expect(screen.queryByRole("button", { name: "저장" })).toBeNull();
   expect(screen.queryByRole("button", { name: "설정" })).toBeNull();
@@ -162,7 +184,9 @@ test("a saved, unchanged relay shows 릴레이 끄기 and 닫기 but no 저장",
 
 test("editing a saved relay's URL, bind or mode brings 저장 back", async () => {
   renderWith(saved(allocated));
-  await userEvent.click(screen.getByRole("button", { name: /호스트 간 릴레이/ }));
+  await userEvent.click(
+    screen.getByRole("button", { name: /호스트 간 릴레이/ }),
+  );
   await screen.findByRole("button", { name: "릴레이 끄기" });
 
   // URL edit
@@ -170,7 +194,10 @@ test("editing a saved relay's URL, bind or mode brings 저장 back", async () =>
   expect(await screen.findByRole("button", { name: "저장" })).toBeTruthy();
   expect(footerButtons()).toContain("닫기");
   expect(screen.getByRole("button", { name: "릴레이 끄기" })).toBeTruthy();
-  await userEvent.type(screen.getByLabelText(/^Relay URL/), "{Backspace}{Backspace}");
+  await userEvent.type(
+    screen.getByLabelText(/^Relay URL/),
+    "{Backspace}{Backspace}",
+  );
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: "저장" })).toBeNull(),
   );
@@ -195,12 +222,16 @@ test("with one host and the relay off, the 호스트 간 릴레이 button is hid
 
 test("with two hosts and the relay off, the 호스트 간 릴레이 button is shown", async () => {
   renderWith(saved(null), 2);
-  expect(await screen.findByRole("button", { name: /호스트 간 릴레이/ })).toBeTruthy();
+  expect(
+    await screen.findByRole("button", { name: /호스트 간 릴레이/ }),
+  ).toBeTruthy();
 });
 
 test("with one host but the relay on, the button stays and the modal explains it is only needed for 2+ hosts", async () => {
   renderWith(saved(allocated), 1);
-  await userEvent.click(await screen.findByRole("button", { name: /호스트 간 릴레이/ }));
+  await userEvent.click(
+    await screen.findByRole("button", { name: /호스트 간 릴레이/ }),
+  );
   expect(
     await screen.findByRole("heading", { name: "호스트 간 릴레이" }),
   ).toBeTruthy();
@@ -214,7 +245,38 @@ test("with one host but the relay on, the button stays and the modal explains it
 
 test("with two hosts the modal has no single-host note", async () => {
   renderWith(saved(allocated), 2);
-  await userEvent.click(await screen.findByRole("button", { name: /호스트 간 릴레이/ }));
+  await userEvent.click(
+    await screen.findByRole("button", { name: /호스트 간 릴레이/ }),
+  );
   await screen.findByRole("button", { name: "릴레이 끄기" });
   expect(screen.queryByText(/단일 호스트에서는/)).toBeNull();
+});
+
+test("the relay button shows a visible text for each state", async () => {
+  const cases: [RelayStatus | null, string][] = [
+    [
+      status({ connected: true, url: "https://a.trycloudflare.com" }),
+      "동작 중",
+    ],
+    [status({ connected: false }), "연결 중"],
+    [status({ error: "boom" }), "오류"],
+  ];
+  for (const [relay, label] of cases) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(relay)),
+    );
+    const client = makeQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <RelaySettingsDialog hostCount={2} />
+      </QueryClientProvider>,
+    );
+    const button = await screen.findByRole("button", {
+      name: /호스트 간 릴레이/,
+    });
+    await waitFor(() => expect(button.textContent).toContain(label));
+    cleanup();
+    client.clear();
+  }
 });

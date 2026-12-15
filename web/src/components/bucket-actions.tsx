@@ -617,11 +617,21 @@ function DeleteBucketDialog({ bucket }: { bucket: Bucket }) {
         setOpen(next);
       }}
     >
+      {inUse && (
+        <span className="chip bucket-inuse" id={`bucket-inuse-${bucket.id}`}>
+          사용 중
+        </span>
+      )}
       <Dialog.Trigger
         render={
           <Button variant="ghost" disabled={inUse} className="delete-trigger" />
         }
         aria-label={`${bucket.id} 버킷 등록 해제`}
+        title={
+          inUse
+            ? "진행 중인 내보내기·가져오기가 이 버킷을 쓰고 있어 해제할 수 없습니다."
+            : undefined
+        }
       >
         <Trash2 size={16} />
       </Dialog.Trigger>

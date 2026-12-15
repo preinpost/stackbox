@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Cloud, HardDrive } from "lucide-react";
-import { useState } from "react";
+import { useState, type KeyboardEvent } from "react";
 import { keys } from "../api/client";
 
 export const idPattern = "[a-z0-9]([a-z0-9\\-]{0,46}[a-z0-9])?";
@@ -27,6 +27,32 @@ export function useDialog(pending: boolean, onOpen?: () => void) {
   };
 }
 
+const arrowStep: Record<string, 1 | -1> = {
+  ArrowRight: 1,
+  ArrowDown: 1,
+  ArrowLeft: -1,
+  ArrowUp: -1,
+};
+/**
+ * WAI-ARIA radio group keys for a `role="radiogroup"` of buttons: arrows move focus to the
+ * next enabled radio (wrapping) and select it. Attach to the group element.
+ */
+export function radioGroupKeyDown(event: KeyboardEvent<HTMLElement>) {
+  const step = arrowStep[event.key];
+  if (!step || event.altKey || event.ctrlKey || event.metaKey) return;
+  const radios = Array.from(
+    event.currentTarget.querySelectorAll<HTMLButtonElement>(
+      '[role="radio"]:not(:disabled)',
+    ),
+  );
+  const from = radios.findIndex((radio) => radio === document.activeElement);
+  if (from < 0 || radios.length < 2) return;
+  event.preventDefault();
+  const next = radios[(from + step + radios.length) % radios.length];
+  next.focus();
+  next.click();
+}
+
 /** Where an archive goes to, or comes from. */
 export function TransferMode({
   value,
@@ -42,7 +68,12 @@ export function TransferMode({
   disabled?: boolean;
 }) {
   return (
-    <div className="segmented-control" role="radiogroup">
+    <div
+      className="segmented-control"
+      role="radiogroup"
+      aria-label="전송 방식"
+      onKeyDown={radioGroupKeyDown}
+    >
       {(
         [
           { value: "bucket", label: "S3 버킷", icon: <Cloud size={16} /> },
@@ -54,6 +85,7 @@ export function TransferMode({
           type="button"
           role="radio"
           aria-checked={value === item.value}
+          tabIndex={value === item.value ? 0 : -1}
           className={`flex flex-1 items-center justify-center gap-1.5 ${value === item.value ? "selected" : ""}`}
           disabled={disabled || (item.value === "bucket" && !hasBuckets)}
           title={

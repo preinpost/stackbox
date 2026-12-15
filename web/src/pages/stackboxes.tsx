@@ -8,6 +8,7 @@ import {
   getSortedRowModel,
   useReactTable,
   type ColumnDef,
+  type PaginationState,
   type SortingState,
 } from "@tanstack/react-table";
 import {
@@ -26,7 +27,7 @@ import {
   Search,
   Server,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   activeJob,
   catalogQuery,
@@ -43,13 +44,11 @@ import {
   ErrorNotice,
   Loading,
   PageHeading,
-  SelectInput,
-  StatusBadge,
+    StatusBadge,
 } from "../components/ui";
 import {
   componentLabel,
   dateTime,
-  stackboxDeployed,
   stackboxMemory,
   stackboxNodeCount,
   stackboxState,
@@ -57,24 +56,115 @@ import {
   memory,
 } from "../lib";
 
-/** The mock shows four services and folds the rest into a count. */
-const tagLimit = 4;
+/** One compact line: the first services show, the rest fold into a +N badge. */
+const tagLimit = 2;
+const pageSize = 8;
+const sortableColumns = ["id", "openstack", "host", "status", "resources", "created_at"];
+const statusFilters = [
+  { value: "ready", label: "Ready" },
+  { value: "snapshotting", label: "얼리는 중" },
+  { value: "created", label: "VM 준비됨" },
+  { value: "creating", label: "생성 중" },
+  { value: "deploying", label: "배포 중" },
+  { value: "deleting", label: "삭제 중" },
+  { value: "failed", label: "실패" },
+  { value: "broken", label: "점검 필요" },
+];
+/** Statuses the summary card groups as needing attention. */
+const attention = ["failed", "broken"];
+
+type ListParams = {
+  q: string;
+  status: string;
+  sort: string;
+  dir: "asc" | "desc";
+  page: number;
+};
+
+/** The list state lives in the URL so reload and back-navigation keep the filters. */
+function readParams(): ListParams {
+  const params = new URLSearchParams(
+    typeof window === "undefined" ? "" : window.location.search,
+  );
+  const status = params.get("status") ?? "all";
+  const sort = params.get("sort");
+  const page = Number.parseInt(params.get("page") ?? "1", 10);
+  return {
+    q: params.get("q") ?? "",
+    status:
+      status === "attention" || statusFilters.some((f) => f.value === status)
+        ? status
+        : "all",
+    sort: sort && sortableColumns.includes(sort) ? sort : "created_at",
+    dir: params.get("dir") === "asc" ? "asc" : "desc",
+    page: Number.isFinite(page) && page > 0 ? page : 1,
+  };
+}
+
+function writeParams(next: ListParams) {
+  const params = new URLSearchParams();
+  if (next.q.trim()) params.set("q", next.q);
+  if (next.status !== "all") params.set("status", next.status);
+  if (next.sort !== "created_at" || next.dir !== "desc") {
+    params.set("sort", next.sort);
+    params.set("dir", next.dir);
+  }
+  if (next.page > 1) params.set("page", String(next.page));
+  const query = params.toString();
+  const url = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
+  if (url !== `${window.location.pathname}${window.location.search}${window.location.hash}`)
+    window.history.replaceState(window.history.state, "", url);
+}
+
+function matchesStatus(stackbox: Stackbox, status: string) {
+  if (status === "all") return true;
+  if (status === "attention") return attention.includes(stackbox.status);
+  return stackbox.status === status;
+}
 
 export function StackboxesPage() {
   const stackboxes = useQuery(stackboxesQuery());
   const catalog = useQuery(catalogQuery());
   const hosts = useQuery(hostsQuery());
   const jobs = useQuery(jobsQuery());
-  const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("all");
-  const [sorting, setSorting] = useState<SortingState>([
-    { id: "created_at", desc: true },
+  const [initial] = useState(readParams);
+  const [search, setSearchState] = useState(initial.q);
+  const [status, setStatusState] = useState(initial.status);
+  const [sorting, setSortingState] = useState<SortingState>([
+    { id: initial.sort, desc: initial.dir === "desc" },
   ]);
+  const [pagination, setPagination] = useState<PaginationState>({
+    pageIndex: initial.page - 1,
+    pageSize,
+  });
+  const firstPage = () => setPagination((p) => ({ ...p, pageIndex: 0 }));
+  const setSearch = (value: string) => {
+    setSearchState(value);
+    firstPage();
+  };
+  const setStatus = (value: string) => {
+    setStatusState(value);
+    firstPage();
+  };
+  const sortKey = sorting[0]?.id ?? "created_at";
+  const sortDir = sorting[0]?.desc === false ? "asc" : "desc";
+  const pageNumber = pagination.pageIndex + 1;
+  useEffect(() => {
+    writeParams({ q: search, status, sort: sortKey, dir: sortDir, page: pageNumber });
+  }, [search, status, sortKey, sortDir, pageNumber]);
   const data = useMemo(
-    () =>
-      (stackboxes.data ?? []).filter((f) => status === "all" || f.status === status),
+    () => (stackboxes.data ?? []).filter((f) => matchesStatus(f, status)),
     [stackboxes.data, status],
   );
+  // Counts ignore the search box so each chip shows how many a click would reveal.
+  const counts = useMemo(() => {
+    const byStatus = new Map<string, number>();
+    for (const f of stackboxes.data ?? [])
+      byStatus.set(f.status, (byStatus.get(f.status) ?? 0) + 1);
+    return byStatus;
+  }, [stackboxes.data]);
+  const total = stackboxes.data?.length;
+  const attentionCount = attention.reduce((n, s) => n + (counts.get(s) ?? 0), 0);
   // A snapshot job leaves its stackbox ready, so each row reads the job it is running.
   const activeJobs = useMemo(
     () => new Map((jobs.data ?? []).map((job) => [job.id, job])),
@@ -98,6 +188,7 @@ export function StackboxesPage() {
             to="/stackboxes/$stackboxId"
             params={{ stackboxId: row.original.id }}
             className="stackbox-name-cell"
+            title={row.original.id}
           >
             <span className="stackbox-avatar">
               <Boxes size={16} strokeWidth={1.7} />
@@ -152,7 +243,10 @@ export function StackboxesPage() {
             <>
               <StatusBadge status={stackboxState(row.original, job)} />
               {job && (
-                <span className="cellnote">
+                <span
+                  className="cellnote"
+                  title={`${jobKindLabels[job.kind]}${job.phase ? ` · ${job.phase}` : ""}`}
+                >
                   {jobKindLabels[job.kind]}
                   {job.phase ? ` · ${job.phase}` : ""}
                 </span>
@@ -187,7 +281,10 @@ export function StackboxesPage() {
             return <span className="muted">기존 환경</span>;
           const shown = components.slice(0, tagLimit);
           return (
-            <div className="tags">
+            <div
+              className="tags"
+              title={components.map((c) => componentLabel(c)).join(", ")}
+            >
               {shown.map((c) => (
                 <span className="tag" key={c}>
                   {componentLabel(c)}
@@ -219,6 +316,7 @@ export function StackboxesPage() {
             params={{ stackboxId: row.original.id }}
             className="icon-button"
             aria-label={`${row.original.id} 상세 보기`}
+            tabIndex={-1}
           >
             <ChevronRight size={16} />
           </Link>
@@ -230,18 +328,39 @@ export function StackboxesPage() {
   const table = useReactTable({
     data,
     columns,
-    state: { sorting, globalFilter: search },
-    onSortingChange: setSorting,
-    onGlobalFilterChange: setSearch,
-    globalFilterFn: (row, _id, value: string) =>
-      `${row.original.id} ${row.original.owner ?? ""}`
+    state: { sorting, globalFilter: search, pagination },
+    onSortingChange: (updater) => {
+      setSortingState(updater);
+      firstPage();
+    },
+    onPaginationChange: setPagination,
+    autoResetPageIndex: false,
+    globalFilterFn: (row, _id, value: string) => {
+      const s = row.original;
+      const components = s.plan?.components ?? [];
+      const haystack = [
+        s.id,
+        s.owner,
+        s.host_id,
+        s.openstack?.release,
+        s.openstack?.codename,
+        s.plan?.release,
+        ...components,
+        ...components.map((c) => componentLabel(c)),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return value
         .toLowerCase()
-        .includes(value.toLowerCase().trim()),
+        .split(/\s+/)
+        .filter(Boolean)
+        .every((term) => haystack.includes(term));
+    },
     getCoreRowModel: getCoreRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
-    initialState: { pagination: { pageSize: 8 } },
   });
   // Every host reserves guest memory against its own budget; this sums them.
   const capacities = (hosts.data ?? []).flatMap((h) =>
@@ -265,17 +384,30 @@ export function StackboxesPage() {
         <Metric
           label="전체 stackbox"
           icon={<Layers size={16} />}
-          value={stackboxes.data?.length}
+          value={total}
+          onFilter={() => setStatus("all")}
+          pressed={status === "all"}
           detail={
             <>
-              <span className="metric-positive">
-                {stackboxes.data?.filter((f) => stackboxDeployed(f)).length ?? "—"} Ready
-              </span>
+              <button
+                type="button"
+                className="metric-filter metric-positive"
+                aria-pressed={status === "ready"}
+                onClick={() => setStatus(status === "ready" ? "all" : "ready")}
+              >
+                Ready {stackboxes.data ? counts.get("ready") ?? 0 : "—"}
+              </button>
               <span className="metric-separator">·</span>
-              {stackboxes.data?.filter((f) =>
-                ["failed", "broken"].includes(f.status),
-              ).length ?? "—"}{" "}
-              점검 필요
+              <button
+                type="button"
+                className="metric-filter"
+                aria-pressed={status === "attention"}
+                onClick={() =>
+                  setStatus(status === "attention" ? "all" : "attention")
+                }
+              >
+                실패·점검 {stackboxes.data ? attentionCount : "—"}
+              </button>
             </>
           }
         />
@@ -323,32 +455,34 @@ export function StackboxesPage() {
         />
       )}
       <div className="toolbar">
+        <div className="filter-chips" role="group" aria-label="Stackbox 상태 필터">
+          {[{ value: "all", label: "전체" }, ...statusFilters]
+            .filter((f) => f.value === "all" || counts.get(f.value) || status === f.value)
+            .map((f) => (
+              <button
+                type="button"
+                key={f.value}
+                className="filter-chip"
+                aria-pressed={status === f.value}
+                onClick={() => setStatus(f.value)}
+              >
+                {f.label}{" "}
+                <span className="chip-count">
+                  {f.value === "all" ? total ?? "—" : counts.get(f.value) ?? 0}
+                </span>
+              </button>
+            ))}
+        </div>
         <div className="toolbar-right">
           <div className="search-input">
             <Search size={16} />
             <input
               aria-label="Stackbox 검색"
-              placeholder="이름 또는 담당자 검색…"
+              placeholder="이름·담당자·호스트·서비스 검색"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
-          <SelectInput
-            label="Stackbox 상태 필터"
-            value={status}
-            onChange={setStatus}
-            items={[
-              { value: "all", label: "모든 상태" },
-              { value: "ready", label: "Ready" },
-              { value: "snapshotting", label: "얼리는 중" },
-              { value: "created", label: "VM 준비됨" },
-              { value: "creating", label: "생성 중" },
-              { value: "deploying", label: "배포 중" },
-              { value: "deleting", label: "삭제 중" },
-              { value: "failed", label: "실패" },
-              { value: "broken", label: "점검 필요" },
-            ]}
-          />
         </div>
       </div>
       <section className="panel" aria-label="Stackbox 목록">
@@ -369,8 +503,9 @@ export function StackboxesPage() {
             action={
               <Button
                 onClick={() => {
-                  setSearch("");
-                  setStatus("all");
+                  setSearchState("");
+                  setStatusState("all");
+                  firstPage();
                 }}
               >
                 필터 초기화
@@ -386,7 +521,18 @@ export function StackboxesPage() {
                     {table.getHeaderGroups().map((g) => (
                       <tr key={g.id}>
                         {g.headers.map((h) => (
-                          <th key={h.id}>
+                          <th
+                            key={h.id}
+                            aria-sort={
+                              h.column.getCanSort()
+                                ? h.column.getIsSorted() === "asc"
+                                  ? "ascending"
+                                  : h.column.getIsSorted() === "desc"
+                                    ? "descending"
+                                    : "none"
+                                : undefined
+                            }
+                          >
                             {h.column.getCanSort() ? (
                               <button
                                 onClick={h.column.getToggleSortingHandler()}
@@ -423,7 +569,7 @@ export function StackboxesPage() {
                     {table.getRowModel().rows.map((row) => (
                       <tr key={row.id}>
                         {row.getVisibleCells().map((cell) => (
-                          <td key={cell.id}>
+                          <td key={cell.id} data-col={cell.column.id}>
                             {flexRender(
                               cell.column.columnDef.cell,
                               cell.getContext(),
@@ -554,18 +700,34 @@ function Metric({
   icon,
   value,
   detail,
+  onFilter,
+  pressed,
 }: {
   label: string;
   icon: React.ReactNode;
   value: number | undefined;
   detail: React.ReactNode;
+  onFilter?: () => void;
+  pressed?: boolean;
 }) {
   return (
     <div className="metric-card">
-      <div className="metric-label">
-        {label}
-        {icon}
-      </div>
+      {onFilter ? (
+        <button
+          type="button"
+          className="metric-label metric-filter"
+          aria-pressed={pressed}
+          onClick={onFilter}
+        >
+          {label}
+          {icon}
+        </button>
+      ) : (
+        <div className="metric-label">
+          {label}
+          {icon}
+        </div>
+      )}
       <div className="metric-value">
         {value ?? "—"}
         <small>개</small>

@@ -72,7 +72,7 @@ export function JobRow({ job }: { job: Job }) {
         to="/stackboxes/$stackboxId"
         params={{ stackboxId: job.stackbox_id }}
         className="icon-button shrink-0"
-        aria-label={`${job.stackbox_id} 작업 상세`}
+        aria-label={`${job.stackbox_id} Stackbox 상세로 이동`}
       >
         <ArrowRight size={16} />
       </Link>

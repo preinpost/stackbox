@@ -12,6 +12,24 @@ export function currentStep(job: Job | undefined): Step | undefined {
   return last && last.finished_at == null ? last : undefined;
 }
 
+/** Readable Korean names for the engine's phase ids; anything else is shown as it came. */
+const stepNames: Record<string, string> = {
+  prepare: "준비",
+  install: "설치",
+  configure: "설정",
+  bootstrap: "부트스트랩",
+  pull: "이미지 받기",
+  prechecks: "사전 검사",
+  deploy: "배포",
+  "post-deploy": "사후 설정",
+  verify: "검증",
+  assemble: "조립",
+  freeze: "얼리기",
+  restore: "복원",
+};
+export const stepName = (id: string) =>
+  Object.hasOwn(stepNames, id) ? stepNames[id] : id;
+
 export const stepLabel = (step: Step) =>
   `${step.index}/${step.total} ${step.step}`;
 
@@ -68,7 +86,12 @@ export function StepList({ job, now }: { job: Job; now: number }) {
             <span className="font-mono">
               {step.index}/{step.total}
             </span>
-            <span className="job-step-text">{step.step}</span>
+            <span className="job-step-text">
+              {stepName(step.step)}
+              <span className="job-step-state">
+                {step.failed ? "실패" : running ? "진행 중" : "완료"}
+              </span>
+            </span>
             <span className="muted">
               {duration((step.finished_at ?? now) - step.started_at)}
             </span>

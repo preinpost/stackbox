@@ -10,12 +10,14 @@ import {
   Menu,
   Moon,
   PanelLeftClose,
+  RotateCw,
   Server,
   Snowflake,
   Sun,
   Terminal,
+  X,
 } from "lucide-react";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import {
   hostQuery,
   hostsQuery,
@@ -37,6 +39,15 @@ type Crumb = {
   to?: "/" | "/hosts" | "/jobs" | "/snapshots";
 };
 
+/** decodeURIComponent throws on malformed escapes such as "%E0%A4%A"; show the raw text instead. */
+export function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 // The last crumb is the current page and stays plain text.
 function breadcrumb(pathname: string): Crumb[] {
   if (pathname.startsWith("/hosts")) return [{ label: "Hosts" }];
@@ -46,13 +57,16 @@ function breadcrumb(pathname: string): Crumb[] {
   if (stackbox)
     return [
       { label: "Stackboxes", to: "/" },
-      { label: decodeURIComponent(stackbox[1]) },
+      { label: safeDecode(stackbox[1]) },
     ];
   return [{ label: "Stackboxes" }];
 }
 
 export function Shell() {
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
+  const wasOpen = useRef(false);
   const [theme, setCurrentTheme] = useState<Theme>(() => preferredTheme());
   useEffect(() => {
     applyTheme(theme);
@@ -62,12 +76,27 @@ export function Shell() {
   useEffect(() => {
     if (!menuOpen) return;
     const close = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenuOpen(false);
+      if (event.key === "Escape" && !event.defaultPrevented)
+        setMenuOpen(false);
     };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
   }, [menuOpen]);
+  // Move focus into the drawer when it opens and back to its toggle when it closes.
+  useEffect(() => {
+    if (menuOpen) {
+      sidebar.current?.querySelector<HTMLElement>("a[href]")?.focus();
+    } else if (wasOpen.current) {
+      menuButton.current?.focus();
+    }
+    wasOpen.current = menuOpen;
+  }, [menuOpen]);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const crumbs = breadcrumb(pathname);
+  const pageTitle = crumbs[crumbs.length - 1].label;
+  useEffect(() => {
+    document.title = `${pageTitle} — stackbox`;
+  }, [pageTitle]);
   const coordinator = useQuery(hostQuery());
   const hosts = useQuery(hostsQuery());
   const jobs = useQuery(jobsQuery());
@@ -98,7 +127,7 @@ export function Shell() {
   const navActive = (to: string) =>
     to === "/"
       ? pathname === "/" || pathname.startsWith("/stackboxes/")
-      : pathname.startsWith(to);
+      : pathname === to || pathname.startsWith(to + "/");
   const dark = theme === "dark";
   return (
     <div className="app-layout">
@@ -106,10 +135,12 @@ export function Shell() {
         <button
           className="sidebar-shade"
           aria-label="메뉴 닫기"
+          tabIndex={-1}
           onClick={() => setMenuOpen(false)}
         />
       )}
       <aside
+        ref={sidebar}
         id="workspace-navigation"
         className={`sidebar ${menuOpen ? "is-open" : ""}`}
       >
@@ -121,6 +152,14 @@ export function Shell() {
             stackbox<span className="brand-period">.</span>
           </span>
         </Link>
+        <button
+          type="button"
+          className="icon-button sidebar-close"
+          aria-label="메뉴 닫기"
+          onClick={() => setMenuOpen(false)}
+        >
+          <X size={18} />
+        </button>
         <div className="workspace">
           <span className="workspace-avatar">
             <Terminal size={16} />
@@ -168,6 +207,19 @@ export function Shell() {
                       ? "호스트 등록 필요"
                       : `호스트 ${readyHosts.length} / ${hosts.data.length} 준비됨`}
               </strong>
+              {hosts.isError && (
+                <button
+                  type="button"
+                  className="host-retry"
+                  aria-label="호스트 다시 불러오기"
+                  title="다시 시도"
+                  disabled={hosts.isFetching}
+                  onClick={() => void hosts.refetch()}
+                >
+                  <RotateCw size={12} />
+                  <span>재시도</span>
+                </button>
+              )}
               {hosts.data?.length ? (
                 <span className="host-dots" aria-hidden="true">
                   {hosts.data.slice(0, 5).map((h) => (
@@ -203,7 +255,9 @@ export function Shell() {
                 </div>
                 <ul className="host-mini-specs">
                   {hosts.data.slice(0, 3).map((h) => (
-                    <li key={h.id}>{h.id}</li>
+                    <li key={h.id} title={h.id}>
+                      {h.id}
+                    </li>
                   ))}
                 </ul>
               </>
@@ -240,9 +294,10 @@ export function Shell() {
           </div>
         </div>
       </aside>
-      <div className="main-layout">
+      <div className="main-layout" inert={menuOpen}>
         <header className="topbar">
           <button
+            ref={menuButton}
             className="icon-button mobile-menu"
             aria-expanded={menuOpen}
             aria-controls="workspace-navigation"
@@ -252,18 +307,19 @@ export function Shell() {
             {menuOpen ? <PanelLeftClose size={18} /> : <Menu size={18} />}
           </button>
           <nav aria-label="현재 위치" className="breadcrumb">
-            <Link to="/" className="crumb-workspace">
-              Workspace
-            </Link>
-            {breadcrumb(pathname).map(({ label, to }, i) => (
+            {crumbs.map(({ label, to }, i) => (
               <Fragment key={i}>
-                <span className="crumb-sep" aria-hidden="true">
-                  /
-                </span>
+                {i > 0 && (
+                  <span className="crumb-sep" aria-hidden="true">
+                    /
+                  </span>
+                )}
                 {to ? (
                   <Link to={to}>{label}</Link>
                 ) : (
-                  <strong aria-current="page">{label}</strong>
+                  <strong aria-current="page" title={label}>
+                    {label}
+                  </strong>
                 )}
               </Fragment>
             ))}
@@ -283,7 +339,7 @@ export function Shell() {
             type="button"
             aria-pressed={dark}
             aria-label="다크 모드"
-            title="다크 모드"
+            title={dark ? "라이트 모드로 전환" : "다크 모드로 전환"}
             onClick={() => {
               const next: Theme = dark ? "light" : "dark";
               storeTheme(next);
@@ -300,7 +356,7 @@ export function Shell() {
             L
           </span>
         </header>
-        <main id="main-content" className="page-container">
+        <main id="main-content" tabIndex={-1} className="page-container">
           <Outlet />
         </main>
         <footer className="main-footer">

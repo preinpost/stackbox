@@ -19,9 +19,17 @@ vi.mock("@tanstack/react-router", () => ({
     children,
     to,
     params: _params,
+    search,
     ...props
-  }: ComponentProps<"a"> & { to: string; params?: unknown }) => (
-    <a href={to} {...props}>
+  }: ComponentProps<"a"> & {
+    to: string;
+    params?: unknown;
+    search?: Record<string, string>;
+  }) => (
+    <a
+      href={search ? `${to}?${new URLSearchParams(search).toString()}` : to}
+      {...props}
+    >
       {children}
     </a>
   ),
@@ -32,6 +40,7 @@ afterEach(() => {
   clients.forEach((c) => c.clear());
   clients.length = 0;
   vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
 });
 const now = Math.floor(Date.now() / 1000);
 function job(
@@ -118,6 +127,36 @@ test("separates live work, groups history, reveals prior failures and scopes det
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
+test("failed job drawer links to the stackbox logs, mirrors ?job= and tab switches keep filters", async () => {
+  const { user, client } = setup([
+    job("boom", "demo", "failed"),
+    job("fine", "other", "succeeded"),
+  ]);
+  client.setQueryData(keys.stackboxes, [{ id: "demo", status: "ready" }]);
+  await user.type(screen.getByRole("textbox", { name: "작업 검색" }), "demo");
+  await user.click(screen.getByRole("tab", { name: /호스트 작업/ }));
+  await user.click(screen.getByRole("tab", { name: /Stackbox 작업/ }));
+  expect(
+    (screen.getByRole("textbox", { name: "작업 검색" }) as HTMLInputElement)
+      .value,
+  ).toBe("demo");
+  await user.click(
+    screen.getByRole("button", { name: "demo OpenStack 배포 상세 boom" }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  expect(window.location.search).toBe("?job=boom");
+  expect(
+    within(dialog)
+      .getByRole("link", { name: "로그 보기" })
+      .getAttribute("href"),
+  ).toBe("/stackboxes/$stackboxId?tab=logs");
+  expect(
+    within(dialog).getByRole("link", { name: /Stackbox 상세로 이동/ }),
+  ).toBeTruthy();
+  await user.click(within(dialog).getByRole("button", { name: "닫기" }));
+  await waitFor(() => expect(window.location.search).toBe(""));
+});
+
 test("keeps host work in its own tab and exposes host event details", async () => {
   const { user } = setup(
     [job("stackbox", "stackbox-only", "succeeded")],
@@ -146,6 +185,29 @@ test("keeps host work in its own tab and exposes host event details", async () =
   expect(within(panel).getAllByText("SSH 연결 확인 중").length).toBeGreaterThan(
     0,
   );
+});
+
+test("opens the host tab and drawer for a ?job= link to a host job", async () => {
+  window.history.replaceState(null, "", "/?job=host-job");
+  setup(
+    [job("stackbox", "stackbox-only", "succeeded")],
+    [
+      {
+        id: "host-job",
+        host_id: "remote01",
+        kind: "check",
+        status: "running",
+        created_at: now - 30,
+        events: [{ at: now - 10, message: "SSH 연결 확인 중" }],
+      },
+    ],
+  );
+  const dialog = await screen.findByRole("dialog");
+  expect(
+    screen.getByRole("tab", { name: /호스트 작업/, hidden: true }).getAttribute("aria-selected"),
+  ).toBe("true");
+  expect(within(dialog).getByText("host-job")).toBeTruthy();
+  window.history.replaceState(null, "", "/");
 });
 
 test("paginates twenty groups, preserves the page during polling, resets on search and shows zero results", async () => {
