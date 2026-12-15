@@ -12,6 +12,7 @@ import {
   ArrowRight,
   Boxes,
   Check,
+  ChevronRight,
   CopyPlus,
   Cpu,
   Download,
@@ -25,7 +26,7 @@ import {
   Trash2,
   TriangleAlert,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import {
   api,
   catalogQuery,
@@ -71,6 +72,7 @@ import {
 import { PciDevicePicker, occupiedPciOn, pciSelectable } from "./pci-picker";
 import { archName, releaseLabel, runsOn, sourceLabel } from "./release-create";
 import { refresh } from "./stackbox-shared";
+import { toast } from "./toast";
 
 export { AddComputeDialog } from "./add-compute-dialog";
 
@@ -474,6 +476,7 @@ function useCreateStackboxForm({
         client.invalidateQueries({ queryKey: keys.snapshots }),
       ]);
       close();
+      toast.success(`'${job.stackbox_id}' 생성을 시작했습니다.`);
       // The dialog closes on the stackbox it made: its page lists the assemble job and every step
       // under it while the stackbox still reads as deploying.
       await navigate({
@@ -498,7 +501,48 @@ function useCreateStackboxForm({
   const targetError = hosts.error || coordinator.error;
   const noHosts = hosts.isSuccess && !hosts.data.length;
   const hostUnavailable = !target || !hostReady(target, buildId);
+  const idInvalid = name !== "" && !stackboxId.test(name);
+  const externalMissing = hostName.trim() === "";
+  const advancedSummary = [
+    gpu ? `GPU: ${gpu.mode}` : undefined,
+    pciPicked.length ? `PCI ${pciPicked.length}개` : undefined,
+    Object.keys(placement).length ? "원격 배치" : undefined,
+  ].filter(Boolean).join(" · ") || "기본값";
+  // The first condition that keeps the submit button off, in the order a user fixes them.
+  const blockReason: string | undefined = noHosts
+    ? "등록된 호스트가 없어 만들 수 없습니다."
+    : targetError
+      ? "호스트 정보를 불러오지 못했습니다."
+      : hosts.isPending || coordinator.isPending
+        ? "호스트 정보를 불러오는 중입니다."
+        : hostUnavailable
+          ? "선택한 호스트가 아직 준비되지 않았습니다."
+          : name === ""
+            ? "Stackbox ID를 입력하세요."
+            : idInvalid
+              ? "Stackbox ID 형식이 올바르지 않습니다."
+              : duplicate
+                ? "이미 사용 중인 Stackbox ID입니다."
+                : releases.isPending
+                  ? "릴리스를 불러오는 중입니다."
+                  : !release
+                    ? "선택할 수 있는 릴리스가 없습니다."
+                    : externalMissing
+                      ? "외부 접속 호스트를 입력하세요."
+                      : catalog.isPending || plan.isPending
+                        ? "리소스 계획을 계산하는 중입니다."
+                        : !capacity
+                          ? "호스트의 메모리 용량을 확인할 수 없습니다."
+                          : overBudget
+                            ? "호스트의 남은 메모리가 부족합니다."
+                            : !releasePlan.data || releasePlan.isFetching
+                              ? "생성 계획을 확인하는 중입니다."
+                              : undefined;
   return {
+    idInvalid,
+    externalMissing,
+    advancedSummary,
+    blockReason,
     coordinator,
     hosts,
     buildId,
@@ -637,16 +681,32 @@ function IdOwnerFields({
   owner,
   setOwner,
   duplicate,
+  idInvalid,
   mutation,
 }: Pick<
   Form,
-  "name" | "setName" | "owner" | "setOwner" | "duplicate" | "mutation"
+  | "name"
+  | "setName"
+  | "owner"
+  | "setOwner"
+  | "duplicate"
+  | "idInvalid"
+  | "mutation"
 >) {
+  const hintId = useId();
+  const idError = idInvalid
+    ? "소문자·숫자·하이픈만 쓰고, 처음과 끝은 소문자나 숫자여야 합니다 (최대 48자)."
+    : duplicate
+      ? "이미 사용 중인 Stackbox ID입니다."
+      : undefined;
   return (
     <div className="grid gap-4 sm:grid-cols-2">
       <label className="field">
         <span>
-          Stackbox ID <span className="field-required">*</span>
+          Stackbox ID{" "}
+          <span className="field-required" aria-hidden="true">
+            *
+          </span>
         </span>
         <Input
           value={name}
@@ -657,12 +717,16 @@ function IdOwnerFields({
           minLength={1}
           maxLength={48}
           pattern={"[a-z0-9]([a-z0-9\\-]{0,46}[a-z0-9])?"}
+          aria-invalid={idError ? true : undefined}
+          aria-describedby={hintId}
           disabled={mutation.isPending}
         />
-        <small className={duplicate ? "field-error" : undefined}>
-          {duplicate
-            ? "이미 사용 중인 Stackbox ID입니다."
-            : "소문자, 숫자, 하이픈 · 최대 48자"}
+        <small
+          id={hintId}
+          className={idError ? "field-error" : undefined}
+          role={idError ? "alert" : undefined}
+        >
+          {idError ?? "소문자, 숫자, 하이픈 · 최대 48자"}
         </small>
       </label>
       <label className="field">
@@ -1050,10 +1114,66 @@ function PlanPreview({
   releasePlan,
   plan,
   estimated,
-}: Pick<Form, "previewBody" | "releasePlan" | "plan" | "estimated">) {
+  hostId,
+  release,
+  components,
+  remaining,
+  advancedSummary,
+}: Pick<
+  Form,
+  | "previewBody"
+  | "releasePlan"
+  | "plan"
+  | "estimated"
+  | "hostId"
+  | "release"
+  | "components"
+  | "remaining"
+  | "advancedSummary"
+>) {
+  const need = plan.data?.memory_mib;
+  const ratio =
+    need !== undefined && remaining !== null && remaining > 0
+      ? Math.min(1, need / remaining)
+      : undefined;
   return (
     <section className="plan-summary">
       <span className="eyebrow">ENVIRONMENT PLAN</span>
+      <dl className="plan-facts">
+        <div>
+          <dt>호스트</dt>
+          <dd className="font-mono">{hostId ?? "—"}</dd>
+        </div>
+        <div>
+          <dt>릴리스</dt>
+          <dd>{release ?? "—"}</dd>
+        </div>
+        <div>
+          <dt>서비스</dt>
+          <dd>{components.length ? `${components.length}개` : "—"}</dd>
+        </div>
+        <div>
+          <dt>고급 설정</dt>
+          <dd>{advancedSummary}</dd>
+        </div>
+      </dl>
+      {ratio !== undefined && remaining !== null && (
+        <div className="plan-meter">
+          <div
+            className={`plan-meter-bar ${ratio >= 1 ? "over" : ratio > 0.8 ? "warn" : ""}`}
+            role="meter"
+            aria-label="호스트 여유 메모리 대비 예상 사용량"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(ratio * 100)}
+          >
+            <span style={{ width: `${Math.round(ratio * 100)}%` }} />
+          </div>
+          <small className="muted">
+            예상 {memory(need!)} / 호스트 여유 {memory(Math.max(0, remaining))}
+          </small>
+        </div>
+      )}
       {!previewBody ? (
         <p>Stackbox ID를 입력하면 VM마다 어떻게 만들지 미리 보여 줍니다.</p>
       ) : releasePlan.isPending ? (
@@ -1096,7 +1216,7 @@ function PlanPreview({
         </>
       ) : null}
       {plan.data && (
-        <div>
+        <div className="plan-stats">
           <span>
             <Boxes size={17} />
             <strong>{plan.data.nodes.length}</strong> VM
@@ -1112,6 +1232,44 @@ function PlanPreview({
           </span>
         </div>
       )}
+    </section>
+  );
+}
+
+function AdvancedSettings({
+  open,
+  onToggle,
+  summary,
+  children,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  summary: string;
+  children: ReactNode;
+}) {
+  const bodyId = useId();
+  return (
+    <section className="advanced-settings">
+      <h4 className="advanced-head">
+        <button
+          type="button"
+          className="advanced-toggle"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={onToggle}
+        >
+          <ChevronRight
+            size={15}
+            className={open ? "advanced-chevron open" : "advanced-chevron"}
+            aria-hidden="true"
+          />
+          <span>고급 설정</span>
+          <span className="advanced-badge">{summary}</span>
+        </button>
+      </h4>
+      <div id={bodyId} className="advanced-body" hidden={!open}>
+        {open && children}
+      </div>
     </section>
   );
 }
@@ -1181,13 +1339,20 @@ export function CreateStackboxForm({
     bucketErrors,
     mutation,
     duplicate,
-    capacity,
     remaining,
     overBudget,
     targetError,
     noHosts,
     hostUnavailable,
+    idInvalid,
+    externalMissing,
+    advancedSummary,
+    blockReason,
   } = useCreateStackboxForm({ close, onPending, initialHost });
+  const [advancedPicked, setAdvancedPicked] = useState(false);
+  const reasonId = useId();
+  // A GPU problem the user must read keeps the section open.
+  const advancedOpen = advancedPicked || Boolean(gpuProblem);
   return (
     <Modal
       title="새 stackbox 만들기"
@@ -1198,7 +1363,7 @@ export function CreateStackboxForm({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (!releaseFields || !plan.data || duplicate || overBudget) return;
+          if (blockReason || !releaseFields || !plan.data) return;
           if (hostUnavailable) return;
           mutation.mutate({
             ...releaseFields,
@@ -1227,6 +1392,7 @@ export function CreateStackboxForm({
               owner={owner}
               setOwner={setOwner}
               duplicate={duplicate}
+              idInvalid={idInvalid}
               mutation={mutation}
             />
             <VmSetupSection
@@ -1236,44 +1402,6 @@ export function CreateStackboxForm({
               setSizeIndex={setSizeIndex}
               mutation={mutation}
             />
-            <GpuSection
-              gpuModeShown={gpuModeShown}
-              setGpuMode={setGpuMode}
-              mutation={mutation}
-              release={release}
-              mttyHost={mttyHost}
-              gpuCount={gpuCount}
-              setGpuCount={setGpuCount}
-              gpuDevices={gpuDevices}
-              setGpuDevices={setGpuDevices}
-              gpuTraits={gpuTraits}
-              setGpuTraits={setGpuTraits}
-              gpuCountShown={gpuCountShown}
-              gpuProblem={gpuProblem}
-            />
-            {computes > 0 && pciInspection && (
-              <PciSection
-                pciInspection={pciInspection}
-                pciDevices={pciDevices}
-                occupiedPci={occupiedPci}
-                pciPicked={pciPicked}
-                togglePci={togglePci}
-                mutation={mutation}
-              />
-            )}
-            {canSpan && (
-              <PlacementSection
-                coordinator={coordinator}
-                hostId={hostId}
-                readyHosts={readyHosts}
-                computes={computes}
-                placement={placement}
-                setPicked={setPicked}
-                setHostName={setHostName}
-                setPlaced={setPlaced}
-                mutation={mutation}
-              />
-            )}
             <ReleaseSection
               releases={releases}
               release={release}
@@ -1285,8 +1413,8 @@ export function CreateStackboxForm({
               setPickedRelease={setPickedRelease}
               mutation={mutation}
             />
-            <div>
-              <span className="field-label">OpenStack 서비스</span>
+            <fieldset className="field-group">
+              <legend className="field-label">OpenStack 서비스</legend>
               <div className="component-options">
                 {catalog.data?.components.map((c) => {
                   const included = components.includes(c.id);
@@ -1356,9 +1484,14 @@ export function CreateStackboxForm({
                 의존성은 자동으로 포함됩니다. Nova를 뺀 서비스와 DB·메시지 큐는
                 control VM의 컨테이너로 실행됩니다.
               </p>
-            </div>
+            </fieldset>
             <label className="field">
-              <span>외부 접속 호스트</span>
+              <span>
+                외부 접속 호스트{" "}
+                <span className="field-required" aria-hidden="true">
+                  *
+                </span>
+              </span>
               <Input
                 value={hostName}
                 onValueChange={setHostName}
@@ -1366,6 +1499,7 @@ export function CreateStackboxForm({
                 required
                 maxLength={253}
                 placeholder="localhost"
+                aria-invalid={externalMissing ? true : undefined}
                 disabled={mutation.isPending}
               />
               <small>
@@ -1373,6 +1507,50 @@ export function CreateStackboxForm({
                 주소
               </small>
             </label>
+            <AdvancedSettings
+              open={advancedOpen}
+              onToggle={() => setAdvancedPicked(!advancedOpen)}
+              summary={advancedSummary}
+            >
+              <GpuSection
+                gpuModeShown={gpuModeShown}
+                setGpuMode={setGpuMode}
+                mutation={mutation}
+                release={release}
+                mttyHost={mttyHost}
+                gpuCount={gpuCount}
+                setGpuCount={setGpuCount}
+                gpuDevices={gpuDevices}
+                setGpuDevices={setGpuDevices}
+                gpuTraits={gpuTraits}
+                setGpuTraits={setGpuTraits}
+                gpuCountShown={gpuCountShown}
+                gpuProblem={gpuProblem}
+              />
+              {computes > 0 && pciInspection && (
+                <PciSection
+                  pciInspection={pciInspection}
+                  pciDevices={pciDevices}
+                  occupiedPci={occupiedPci}
+                  pciPicked={pciPicked}
+                  togglePci={togglePci}
+                  mutation={mutation}
+                />
+              )}
+              {canSpan && (
+                <PlacementSection
+                  coordinator={coordinator}
+                  hostId={hostId}
+                  readyHosts={readyHosts}
+                  computes={computes}
+                  placement={placement}
+                  setPicked={setPicked}
+                  setHostName={setHostName}
+                  setPlaced={setPlaced}
+                  mutation={mutation}
+                />
+              )}
+            </AdvancedSettings>
             {(catalog.isPending || plan.isPending) && !plan.data && (
               <Loading compact label="리소스 계획 계산 중" />
             )}
@@ -1407,14 +1585,29 @@ export function CreateStackboxForm({
               releasePlan={releasePlan}
               plan={plan}
               estimated={estimated}
+              hostId={hostId}
+              release={release}
+              components={components}
+              remaining={remaining}
+              advancedSummary={advancedSummary}
             />
           </aside>
         </div>
         <div className="modal-footer">
-          <span className="modal-footer-note flex items-center gap-1.5">
-            <ShieldCheck size={16} />
-            {`Stackbox 전용 VM ${computes + 1}대와 내부망`}
-          </span>
+          {blockReason && !mutation.isPending ? (
+            <span
+              id={reasonId}
+              className="modal-footer-note submit-reason flex items-center gap-1.5"
+            >
+              <TriangleAlert size={16} aria-hidden="true" />
+              {blockReason}
+            </span>
+          ) : (
+            <span className="modal-footer-note flex items-center gap-1.5">
+              <ShieldCheck size={16} />
+              {`Stackbox 전용 VM ${computes + 1}대와 내부망`}
+            </span>
+          )}
           <div className="flex gap-2">
             <Dialog.Close render={<Button disabled={mutation.isPending} />}>
               취소
@@ -1422,23 +1615,11 @@ export function CreateStackboxForm({
             <Button
               type="submit"
               variant="primary"
-              disabled={
-                mutation.isPending ||
-                !plan.data ||
-                !releasePlan.data ||
-                releasePlan.isFetching ||
-                !capacity ||
-                Boolean(targetError) ||
-                duplicate ||
-                Boolean(overBudget) ||
-                Boolean(hostUnavailable)
-              }
+              loading={mutation.isPending}
+              disabled={Boolean(blockReason)}
+              aria-describedby={blockReason ? reasonId : undefined}
             >
-              {mutation.isPending ? (
-                <LoaderCircle size={16} className="animate-spin" />
-              ) : (
-                <Plus size={16} />
-              )}
+              {!mutation.isPending && <Plus size={16} />}
               {mutation.isPending ? "생성 요청 중" : "Stackbox 만들기"}
             </Button>
           </div>

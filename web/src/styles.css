@@ -1948,7 +1948,8 @@ html[data-theme="dark"] .main-node i {
 }
 /* Required marker and inline validation read the status tokens, so both themes keep contrast. */
 .field-required {
-  color: var(--accent);
+  color: var(--bad);
+  font-weight: 700;
 }
 .field small.field-error,
 .field-error {
@@ -2076,12 +2077,12 @@ html[data-theme="dark"] .checkbox {
   border-radius: var(--r-md);
   background: var(--surface);
 }
-.plan-summary > div {
+.plan-summary .plan-stats {
   display: flex;
   flex-wrap: wrap;
   gap: var(--s4);
 }
-.plan-summary > div span {
+.plan-summary .plan-stats span {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -3526,10 +3527,10 @@ html[data-theme="dark"] .phase-current .phase-marker {
   .modal-footer > span {
     display: none;
   }
-  .plan-summary > div {
+  .plan-summary .plan-stats {
     gap: 14px;
   }
-  .plan-summary > div span {
+  .plan-summary .plan-stats span {
     font-size: var(--fs-md);
   }
   .plan-summary strong {
@@ -6864,4 +6865,136 @@ button.metric-filter[aria-pressed="true"] {
   .data-table td[data-col="id"] small {
     max-width: 130px;
   }
+}
+
+/* Create dialog: grouped services, advanced settings, submit blocker and plan facts. */
+.create-modal .modal-footer {
+  box-shadow: 0 -10px 14px -12px rgb(0 0 0 / 0.28);
+}
+.create-modal .modal-aside .plan-summary {
+  position: sticky;
+  top: 0;
+}
+.field-group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.field-group > legend {
+  padding: 0;
+}
+.advanced-settings {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+.advanced-head {
+  margin: 0;
+  font-size: inherit;
+}
+.advanced-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.advanced-toggle:hover {
+  background: var(--surface-2);
+}
+.advanced-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.advanced-chevron {
+  flex: none;
+  color: var(--ink-3);
+  transition: transform 0.15s;
+}
+.advanced-chevron.open {
+  transform: rotate(90deg);
+}
+.advanced-badge {
+  min-width: 0;
+  margin-left: auto;
+  padding: 2px 8px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--ink-3);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.advanced-body {
+  display: grid;
+  gap: 15px;
+  min-width: 0;
+  padding: 14px 12px 14px;
+  border-top: 1px solid var(--line);
+}
+.advanced-body[hidden] {
+  display: none;
+}
+.advanced-body > * {
+  min-width: 0;
+}
+.submit-reason {
+  color: var(--bad);
+  font-size: var(--fs-xs);
+}
+.plan-facts {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--fs-2xs);
+}
+.plan-facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+.plan-facts dt {
+  color: var(--ink-3);
+}
+.plan-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+  color: var(--ink);
+  font-weight: 600;
+}
+.plan-meter {
+  display: grid;
+  gap: 4px;
+}
+.plan-meter-bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-3, var(--line));
+}
+.plan-meter-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.plan-meter-bar.warn span {
+  background: var(--warn, var(--bad));
+}
+.plan-meter-bar.over span {
+  background: var(--bad);
 }

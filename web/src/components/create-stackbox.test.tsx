@@ -160,6 +160,7 @@ test("previews each VM's source for the chosen release and starts the plan", asy
     </QueryClientProvider>,
   );
   const user = userEvent.setup();
+  await openAdvanced(user);
   // The release with control templates, and the local host that keeps them, come first.
   const release = await screen.findByRole("combobox", {
     name: "OpenStack 릴리스",
@@ -666,6 +667,12 @@ const releasePlan = (previews: Record<string, unknown>[], offered: string[]) =>
     return Response.json([]);
   });
 
+/** The GPU, PCI and placement controls sit under the collapsed 고급 설정 section. */
+const openAdvanced = async (user: ReturnType<typeof userEvent.setup>) => {
+  const toggle = screen.getByRole("button", { name: /고급 설정/ });
+  if (toggle.getAttribute("aria-expanded") !== "true") await user.click(toggle);
+};
+
 const combo = (name: string) => screen.getByRole("combobox", { name });
 const disabledOption = (option: HTMLElement) =>
   option.getAttribute("aria-disabled") === "true" ||
@@ -678,6 +685,7 @@ test("mtty is offered on every compute's host, not only the control VM's", async
   vi.stubGlobal("fetch", releasePlan(previews, ["2026.2"]));
   renderForm(client);
   const user = userEvent.setup();
+  await openAdvanced(user);
   await user.type(screen.getByPlaceholderText("dev-openstack"), "gpu");
   await user.click(combo("VM 구성"));
   await user.click(
@@ -712,6 +720,7 @@ test("lowering the release drops a GPU the stackbox can no longer have", async (
   vi.stubGlobal("fetch", releasePlan(previews, ["2026.2", "2024.2"]));
   renderForm(client);
   const user = userEvent.setup();
+  await openAdvanced(user);
   await user.type(screen.getByPlaceholderText("dev-openstack"), "gpu");
   await user.click(combo("GPU 모드"));
   await user.click(await screen.findByRole("option", { name: /mtty/ }));
@@ -737,6 +746,7 @@ test("the oldest supported release offers both GPU modes", async () => {
   vi.stubGlobal("fetch", releasePlan(previews, ["2025.1"]));
   renderForm(client);
   const user = userEvent.setup();
+  await openAdvanced(user);
   await user.type(screen.getByPlaceholderText("dev-openstack"), "old");
   await user.click(combo("GPU 모드"));
   // 2025.1's Placement takes a provider with a parent, and stackbox's Nova backport gives it the
@@ -769,6 +779,7 @@ test("a simulated GPU carries the fake cards and traits the form names", async (
   vi.stubGlobal("fetch", releasePlan(previews, ["2026.2"]));
   renderForm(client);
   const user = userEvent.setup();
+  await openAdvanced(user);
   await user.type(screen.getByPlaceholderText("dev-openstack"), "shaped");
   await user.click(combo("GPU 모드"));
   await user.click(await screen.findByRole("option", { name: /simulated/ }));
@@ -953,6 +964,7 @@ test("the GPU mode select and the GPU count share a label row when a GPU is on",
   vi.stubGlobal("fetch", releasePlan(previews, ["2026.2"]));
   renderForm(client);
   const user = userEvent.setup();
+  await openAdvanced(user);
   await user.type(screen.getByPlaceholderText("dev-openstack"), "aligned");
   // With no GPU there is one select under its own label, like the other single selects.
   const noneLabel = combo("GPU 모드").closest(".field, div");
@@ -1039,6 +1051,7 @@ test("a vfio-ready PCI device of compute-1 is picked and sent with the plan and 
   vi.stubGlobal("fetch", pciFetch(sent, [], previews));
   renderForm(client);
   const user = userEvent.setup();
+  await openAdvanced(user);
   await user.type(screen.getByPlaceholderText("dev-openstack"), "pci");
 
   const ready = (await screen.findByText("0000:04:00.3")).closest("label")!;
@@ -1099,6 +1112,7 @@ test("a PCI device another stackbox on the same host passes through is taken", a
   vi.stubGlobal("fetch", pciFetch(sent, [busy], previews));
   renderForm(client);
   const user = userEvent.setup();
+  await openAdvanced(user);
   await user.type(screen.getByPlaceholderText("dev-openstack"), "second");
 
   const taken = (await screen.findByText("0000:04:00.3")).closest("label")!;
@@ -1107,5 +1121,66 @@ test("a PCI device another stackbox on the same host passes through is taken", a
   await waitFor(() => expect(previews.length).toBeGreaterThan(0));
   // Nothing is picked, so no request names a device.
   expect(sent.plans.every((body) => !("pci_devices" in body))).toBe(true);
+  client.clear();
+});
+
+test("says why the submit button is off and ties the reason to it", async () => {
+  const client = makeQueryClient();
+  const previews: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", releasePlan(previews, ["2026.2"]));
+  renderForm(client);
+  const user = userEvent.setup();
+  const submit = screen.getByRole("button", { name: "Stackbox 만들기" });
+  expect((submit as HTMLButtonElement).disabled).toBe(true);
+  const reason = await screen.findByText("Stackbox ID를 입력하세요.");
+  expect(submit.getAttribute("aria-describedby")).toBe(reason.id);
+  await user.type(screen.getByPlaceholderText("dev-openstack"), "reasoned");
+  await waitFor(() =>
+    expect((submit as HTMLButtonElement).disabled).toBe(false),
+  );
+  expect(submit.hasAttribute("aria-describedby")).toBe(false);
+  expect(screen.queryByText("Stackbox ID를 입력하세요.")).toBeNull();
+  client.clear();
+});
+
+test("flags a malformed Stackbox ID inline once typing starts", async () => {
+  const client = makeQueryClient();
+  vi.stubGlobal("fetch", releasePlan([], ["2026.2"]));
+  renderForm(client);
+  const user = userEvent.setup();
+  const input = screen.getByPlaceholderText("dev-openstack");
+  expect(input.getAttribute("aria-invalid")).toBeNull();
+  await user.type(input, "Bad_ID");
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  const message = screen.getByRole("alert");
+  expect(message.className).toContain("field-error");
+  expect(input.getAttribute("aria-describedby")).toBe(message.id);
+  expect(
+    screen.getAllByText("Stackbox ID 형식이 올바르지 않습니다.").length,
+  ).toBeGreaterThan(0);
+  await user.clear(input);
+  await user.type(input, "good-id");
+  expect(input.getAttribute("aria-invalid")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  client.clear();
+});
+
+test("folds GPU, PCI and placement under 고급 설정 and keeps a summary badge", async () => {
+  const client = makeQueryClient();
+  vi.stubGlobal("fetch", releasePlan([], ["2026.2"]));
+  renderForm(client);
+  const user = userEvent.setup();
+  const toggle = screen.getByRole("button", { name: /고급 설정/ });
+  expect(toggle.closest("h4")).not.toBeNull();
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(toggle.textContent).toContain("기본값");
+  expect(screen.queryByRole("combobox", { name: "GPU 모드" })).toBeNull();
+  await user.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  await user.click(combo("GPU 모드"));
+  await user.click(await screen.findByRole("option", { name: /simulated/ }));
+  await user.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(toggle.textContent).toContain("GPU: simulated");
   client.clear();
 });

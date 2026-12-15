@@ -1373,6 +1373,12 @@ test("deletes only the records when asked, without the host", async () => {
   client.clear();
 });
 
+/** The GPU, PCI and placement controls sit under the collapsed 고급 설정 section. */
+const openAdvanced = async (user: ReturnType<typeof userEvent.setup>) => {
+  const toggle = screen.getByRole("button", { name: /고급 설정/ });
+  if (toggle.getAttribute("aria-expanded") !== "true") await user.click(toggle);
+};
+
 test("places compute VMs on other hosts when the coordinator has a relay", async () => {
   const client = makeQueryClient();
   let submitted: unknown;
@@ -1424,6 +1430,7 @@ test("places compute VMs on other hosts when the coordinator has a relay", async
     </QueryClientProvider>,
   );
   const user = userEvent.setup();
+  await openAdvanced(user);
   await user.type(screen.getByPlaceholderText("dev-openstack"), "span");
   await user.click(screen.getByRole("combobox", { name: "VM 구성" }));
   await user.click(
