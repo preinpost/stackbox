@@ -1,0 +1,1 @@
+{"components":["nova"],"computes":1,"release":"2025.1","gpu":{"mode":"simulated","count":2,"devices":2}}

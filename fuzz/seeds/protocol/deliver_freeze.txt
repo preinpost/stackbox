@@ -1,0 +1,2 @@
+{"operation":"freeze","stackbox_id":"a","generation":"g","snapshot_id":"s","labels":{}}
+{"type":"progress","step":"capture stackbox-a-control (1/2)","index":3,"total":7}

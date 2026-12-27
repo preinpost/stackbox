@@ -1,0 +1,5 @@
+{"operation":"hello"}
+{"type":"output","message":"hi"}
+{"nodes":["control"],"uplink":{"url":"wss://coordinator.example/api/v1/link-relay?stackbox=dev&host=host-a","ca":"","token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","key":"0000000000000000000000000000000000000000000000000000000000000000","segments":["dev/mgmt","dev/tenant"]},"ssh_public_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFake","ssh_private_key":"placeholder"}
+{"components":["keystone","glance","placement","neutron","nova"],"computes":1,"nodes":[{"role":"control","cpus":4,"memory_mib":6656,"disk_mib":20480,"container_disk_mib":32768},{"role":"compute","index":1,"cpus":2,"memory_mib":3072,"disk_mib":20480,"container_disk_mib":32768}],"memory_mib":9728,"disk_mib":172032,"warnings":[]}
+dev

@@ -1,0 +1,2 @@
+{"operation":"hello"}
+{"type":"result","result":{"result":"hello","version":1,"arch":"x86_64"}}
