@@ -16,7 +16,6 @@ tasks:
       - src/**/*.sh
       - guest/**/*
       - docker/agent.Dockerfile
-      - docker/agent-cross.Dockerfile
     generates:
       - dist/agent/*/stackbox-agent
     cmds:

@@ -139,21 +139,17 @@ jobs:
         include:
           - target: linux-x86_64
             arch: x86_64
-            runner: ubuntu-latest
             ext: ""
           - target: linux-aarch64
             arch: aarch64
-            runner: ubuntu-24.04-arm
             ext: ""
           - target: macos-aarch64
             arch: macos-aarch64
-            runner: macos-latest
             ext: ""
           - target: windows-x86_64
             arch: windows-x86_64
-            runner: ubuntu-latest
             ext: ".exe"
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -161,21 +157,10 @@ jobs:
       - name: Set the version
         run: sh scripts/set-version.sh "${{ needs.prepare.outputs.version }}"
 
-      - name: Install the Rust toolchain
-        if: matrix.target == 'macos-aarch64'
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.99.1"
-          targets: aarch64-apple-darwin
-
-      - name: Rust cache
-        if: matrix.target == 'macos-aarch64'
-        uses: Swatinem/rust-cache@v2
-
       - name: Build the agent
         run: sh scripts/build-agent.sh "${{ matrix.arch }}"
 
-      - name: Check the build id stamp
+      - name: Check the build id stamp and size
         run: |
           set -eu
           file="dist/agent/${{ matrix.arch }}/stackbox-agent${{ matrix.ext }}"
@@ -185,7 +170,13 @@ jobs:
             echo "expected exactly one build id in $file, found: $ids" >&2
             exit 1
           fi
-          echo "$ids"
+          size=$(wc -c <"$file" | tr -d ' ')
+          max_size=134217728
+          if [ "$size" -gt "$max_size" ]; then
+            echo "$file exceeds 128 MiB: $size bytes (max $max_size)" >&2
+            exit 1
+          fi
+          echo "$ids ($size bytes)"
 
       - name: Upload the agent
         uses: actions/upload-artifact@v4

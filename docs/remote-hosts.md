@@ -133,13 +133,15 @@ Stackbox가 남아 있는 호스트의 등록 해제는 거절한다. 먼저 해
 Coordinator는 `dist/agent/<target>/` 디렉터리마다 `stackbox-agent`(Windows는 `stackbox-agent.exe`)를 읽고, 실행 파일
 헤더(ELF·Mach-O·PE)로 플랫폼(`linux-x86_64`, `linux-aarch64`, `macos-aarch64`, `windows-x86_64` 등)을 정한다.
 `STACKBOX_AGENT_PATH`로 파일을 하나 더 지정할 수 있다. 같은 플랫폼에 서로 다른 binary가 있으면 시작하지 않는다.
-다음 스크립트는 공식 Rust 1.99.1 Bookworm 이미지와 잠금 파일로 실행기를 빌드한다. Linux 실행기는 glibc 2.36+
-환경(Ubuntu 24.04/Rocky 10 등)용이고, macOS·Windows 실행기는 cargo-zigbuild로 cross 빌드한다.
+다음 스크립트는 공식 Rust 1.99.1 Bookworm 이미지의 단일 `docker/agent.Dockerfile`(`cargo-portable` `v0.11.5`)과
+잠금 파일로 4개 플랫폼 실행기를 모두 cross 빌드한다. Linux 실행기는 glibc 2.28+ 환경용이고, macOS 실행기는
+별도 SDK 없이 `aarch64-apple-darwin`으로, Windows 실행기는 `x86_64-pc-windows-gnu`(strip 후 128 MiB 이하)로
+빌드하며 모든 산출물에 `cargo portable audit`을 수행한다.
 첫 빌드에는 Docker/BuildKit과 인터넷이 필요하다.
 
 ```bash
-sh scripts/build-agent.sh          # 현재 아키텍처의 Linux 실행기; aarch64/x86_64 인자로 명시 가능
-sh scripts/build-agent.sh macos-aarch64   # MACOS_SDK 또는 Xcode SDK 필요
+sh scripts/build-agent.sh                 # 현재 아키텍처의 Linux 실행기; aarch64/x86_64 인자로 명시 가능
+sh scripts/build-agent.sh macos-aarch64
 sh scripts/build-agent.sh windows-x86_64
 cargo run -- serve
 ```

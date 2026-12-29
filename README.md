@@ -784,7 +784,9 @@ Ansible의 `no_log` 작업은 이 파일에서도 내용을 숨깁니다.
   `https://github.com/preinpost/stackbox/releases/download`)에서 받은 릴리스의 `manifest.json`을 읽고, `dist/agent`에 없는
   플랫폼의 실행기를 호스트에 처음 설치할 때 받아 sha256과 build id를 확인한 뒤 `<state-dir>/agents/<sha256>/`에
   보관합니다. 릴리스되지 않은 빌드는 manifest가 없어 건너뜁니다. `STACKBOX_AGENT_URL=`(빈 값)이면 끕니다.
-- macOS와 Windows agent는 `docker/agent-cross.Dockerfile`(cargo-zigbuild, zig 0.16)로 Linux에서 cross 빌드합니다.
-  macOS 링크에는 MacOSX.sdk의 `.tbd` 파일이 필요해 로컬에서는 Xcode SDK를 쓰고(`MACOS_SDK`로 바꿀 수 있음),
-  CI의 macOS 빌드 잡(`macos-latest`)은 러너에 설치된 Xcode SDK(`xcrun`)를 씁니다. 시크릿: `RELEASE_TOKEN`(선택, 없으면 `GITHUB_TOKEN`을 씀)으로
+- 4개 플랫폼 agent는 모두 단일 `docker/agent.Dockerfile`(`cargo-portable` `v0.11.5`)로 cross 빌드합니다.
+  Linux 실행기는 glibc 2.28+ 타깃(`x86_64-unknown-linux-gnu.2.28`, `aarch64-unknown-linux-gnu.2.28`),
+  macOS 실행기는 별도 SDK 없이 `aarch64-apple-darwin`, Windows 실행기는 `x86_64-pc-windows-gnu`(128 MiB 제한
+  충족을 위해 strip 포함)로 빌드하고 산출물마다 `cargo portable audit`을 수행합니다. CI의 4개 빌드 잡은 모두
+  `ubuntu-latest` 단일 러너에서 실행됩니다. 시크릿: `RELEASE_TOKEN`(선택, 없으면 `GITHUB_TOKEN`을 씀)으로
   릴리스와 `main`·`dev` push를 하고, GHCR 푸시는 `GITHUB_TOKEN`(`packages: write`)을 씁니다.

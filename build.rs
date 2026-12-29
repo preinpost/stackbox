@@ -9,12 +9,11 @@
 use std::{fs, path::Path};
 
 /// Files the agent build embeds or depends on, relative to the package root.
-const ROOT_INPUTS: [&str; 6] = [
+const ROOT_INPUTS: [&str; 5] = [
     "build.rs",
     "Cargo.toml",
     "Cargo.lock",
     "docker/agent.Dockerfile",
-    "docker/agent-cross.Dockerfile",
     "src",
 ];
 /// Extensions of files under `src/` that are embedded into the binary.
@@ -37,15 +36,7 @@ fn source_identity() -> String {
     let mut files = Vec::new();
     collect(Path::new("src"), false, &mut files);
     collect(Path::new("guest"), true, &mut files);
-    files.extend(
-        [
-            "Cargo.toml",
-            "Cargo.lock",
-            "docker/agent.Dockerfile",
-            "docker/agent-cross.Dockerfile",
-        ]
-        .map(String::from),
-    );
+    files.extend(["Cargo.toml", "Cargo.lock", "docker/agent.Dockerfile"].map(String::from));
     files.push("build.rs".into());
     files.sort();
     files.dedup();
